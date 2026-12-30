@@ -1,0 +1,6 @@
+{
+  "name": "MHT Premium Bot",
+  "description": "Neon binary options signal bot with live QuantexBot charts, 245 MRF Unlimited strategies, MTG/Non-MTG modes, signal history, and automated Telegram alerts with chart screenshots.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

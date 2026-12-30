@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+:root {
+  color-scheme: dark;
+  --canvas: #060A13;
+  --surface: #0C1222;
+  --surface-raised: #111A30;
+  --line: #1B2847;
+  --neon-cyan: #22D3EE;
+  --neon-emerald: #10F095;
+  --neon-crimson: #FF3B6B;
+  --neon-violet: #8B5CF6;
+  --neon-gold: #FBBF24;
+}
+
+html,
+body {
+  background-color: var(--canvas);
+  color: #E6EEFF;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+  overflow-x: clip;
+}
+
+/* Custom sleek dark scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #070C17;
+}
+::-webkit-scrollbar-thumb {
+  background: #1F2E4F;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2D4270;
+}
+
+/* Subtle neon glow utility classes */
+.neon-border-cyan {
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.35), 0 0 24px -8px rgba(34, 211, 238, 0.35);
+}
+.neon-border-emerald {
+  box-shadow: 0 0 0 1px rgba(16, 240, 149, 0.35), 0 0 24px -8px rgba(16, 240, 149, 0.35);
+}
+.neon-border-crimson {
+  box-shadow: 0 0 0 1px rgba(255, 59, 107, 0.35), 0 0 24px -8px rgba(255, 59, 107, 0.35);
+}
+.neon-border-violet {
+  box-shadow: 0 0 0 1px rgba(139, 92, 246, 0.4), 0 0 28px -8px rgba(139, 92, 246, 0.4);
+}
+.neon-border-gold {
+  box-shadow: 0 0 0 1px rgba(251, 191, 36, 0.4), 0 0 24px -8px rgba(251, 191, 36, 0.3);
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes ticker-scroll {
+  0% {
+    transform: translateX(0);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+.ticker-track {
+  animation: ticker-scroll 42s linear infinite;
+}
+.ticker-track:hover {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-track {
+    animation: none;
+  }
+}

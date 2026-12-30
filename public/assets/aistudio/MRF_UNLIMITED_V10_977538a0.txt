@@ -1,0 +1,2056 @@
+﻿//@version=6
+indicator("MRF UNLIMITED", overlay=true, max_labels_count=500, max_boxes_count=500, max_lines_count=500, max_polylines_count=100, calc_bars_count=1500, max_bars_back=500)
+
+// MRF UNLIMITED - 245 strategies | DEV : SHEIKH MARUF
+// 1-225 : same serial numbers as VORTEX ENGINE ULTRA | 226-245 : MRF A-T
+
+int NS = 245
+int HS = 100
+
+// ===== SETTINGS =====
+bool autoMode = input.bool(true, "Auto Best Engine", tooltip="ON: the #1 strategy of the list is selected automatically.\nOFF: the number typed below is used.")
+string stratSel = input.string("1", "Engine Number (used when Auto is OFF)", tooltip="Type 1-245, or a letter A-T for the old MRF strategies. If you type several, the first one is used.")
+bool lockTop = input.bool(true, "Lock the #1 engine until market changes", tooltip="ON: #1 is picked once when the chart loads and stays until market / timeframe changes.\nOFF: follows the live #1.")
+string entryMode = input.string("Running Candle", "Entry Timing", options=["Next Candle", "Running Candle"], tooltip="Next Candle: old MRF system (EMA rule + min gap).\nRunning Candle: VORTEX system. Strategy signal from the closed candle, enter the new running candle at once. EMA rule and min gap are NOT used.")
+bool runMode = entryMode == "Running Candle"
+string mode = input.string("Normal", "Signal Mode", options=["Normal", "Reverse"])
+string emaRule = input.string("Strategy + EMA", "EMA Rule", options=["Only EMA", "Strategy + EMA"])
+int emaLen = 50
+bool useMtg = input.bool(true, "MTG 1")
+int gap = input.int(3, "Min candles between signals", minval=3, maxval=15)
+int win_len = input.int(20, "Signals (Rank + Dashboard + Chart)", minval=5, maxval=100)
+string posIn = input.string("Bottom Right", "Dashboard Position", options=["Top Left", "Top Center", "Top Right", "Middle Left", "Middle Center", "Middle Right", "Bottom Left", "Bottom Center", "Bottom Right"])
+string sizeIn = input.string("Tiny", "Dashboard Size", options=["Tiny", "Small", "Normal"])
+string listIn = input.string("Top 10", "Strategy Accuracy List", options=["Top 10", "Top 20"])
+float bandDev = input.float(0.3, "Band sensitivity", minval=0.1, maxval=2.0, step=0.1)
+
+int smcSwing = 3
+int smcAtrLen = 14
+int smcWin = 5
+float smcTol = 0.3
+bool smcTrend = true
+int smcEmaF = 20
+int smcEmaS = 50
+bool smcConfirm = true
+
+bool bandClean = true
+string rndBuyStr = '193.00.20-2039-292-832.03-292.000'
+string rndSellStr = '22-45-117-429-4839-3101-00.27'
+
+// ===== COMMON DATA + STRATEGY LOGIC =====
+float aAtr = ta.atr(14)
+float rngC = high - low
+float bodyAbs = math.abs(close - open)
+float bodyPct = rngC > 0 ? bodyAbs / rngC * 100.0 : 0.0
+float upperW = high - math.max(open, close)
+float lowerW = math.min(open, close) - low
+bool gr0 = close > open
+bool gr1 = close[1] > open[1]
+bool gr2 = close[2] > open[2]
+bool gr3 = close[3] > open[3]
+bool gr4 = close[4] > open[4]
+bool rd0 = close < open
+bool rd1 = close[1] < open[1]
+bool rd2 = close[2] < open[2]
+bool rd3 = close[3] < open[3]
+bool rd4 = close[4] < open[4]
+float pv5H = ta.pivothigh(high, 5, 5)
+float pv5L = ta.pivotlow(low, 5, 5)
+float e9 = ta.ema(close, 9)
+float e21 = ta.ema(close, 21)
+float rsi14 = ta.rsi(close, 14)
+[macdLine, signalLine, histLine] = ta.macd(close, 12, 26, 9)
+[supTrend, stDir] = ta.supertrend(3, 10)
+[diPlus, diMinus, adxZ] = ta.dmi(14, 14)
+
+// =====================================================================
+// 4. SIGNAL ARRAYS
+// =====================================================================
+array<bool> sBuyA = array.new_bool(NS, false)
+array<bool> sSellA = array.new_bool(NS, false)
+
+f_set(array<bool> ba, array<bool> sa, int i, bool b, bool s) =>
+    array.set(ba, i, b and not s)
+    array.set(sa, i, s and not b)
+    true
+
+// ---------- S1-S24 : HMA cross / STOCH reversal / RSI cross ----------
+f_px(array<bool> ba, array<bool> sa, int idx, float ln) =>
+    f_set(ba, sa, idx, ta.crossover(close, ln), ta.crossunder(close, ln))
+
+f_sto(array<bool> ba, array<bool> sa, int idx, float k) =>
+    float d = ta.sma(k, 3)
+    f_set(ba, sa, idx, ta.crossover(k, d) and k < 30, ta.crossunder(k, d) and k > 70)
+
+f_rsx(array<bool> ba, array<bool> sa, int idx, float r) =>
+    f_set(ba, sa, idx, ta.crossover(r, 45), ta.crossunder(r, 55))
+
+f_px(sBuyA, sSellA, 0, ta.hma(close, 5))
+f_px(sBuyA, sSellA, 1, ta.hma(close, 8))
+f_px(sBuyA, sSellA, 2, ta.hma(close, 13))
+f_px(sBuyA, sSellA, 3, ta.hma(close, 21))
+f_px(sBuyA, sSellA, 4, ta.hma(close, 34))
+f_px(sBuyA, sSellA, 5, ta.hma(close, 55))
+f_px(sBuyA, sSellA, 6, ta.hma(close, 89))
+f_px(sBuyA, sSellA, 7, ta.hma(close, 144))
+
+f_sto(sBuyA, sSellA, 8, ta.stoch(close, high, low, 5))
+f_sto(sBuyA, sSellA, 9, ta.stoch(close, high, low, 8))
+f_sto(sBuyA, sSellA, 10, ta.stoch(close, high, low, 13))
+f_sto(sBuyA, sSellA, 11, ta.stoch(close, high, low, 21))
+f_sto(sBuyA, sSellA, 12, ta.stoch(close, high, low, 34))
+f_sto(sBuyA, sSellA, 13, ta.stoch(close, high, low, 55))
+f_sto(sBuyA, sSellA, 14, ta.stoch(close, high, low, 89))
+f_sto(sBuyA, sSellA, 15, ta.stoch(close, high, low, 144))
+
+f_rsx(sBuyA, sSellA, 16, ta.rsi(close, 5))
+f_rsx(sBuyA, sSellA, 17, ta.rsi(close, 8))
+f_rsx(sBuyA, sSellA, 18, ta.rsi(close, 13))
+f_rsx(sBuyA, sSellA, 19, ta.rsi(close, 21))
+f_rsx(sBuyA, sSellA, 20, ta.rsi(close, 34))
+f_rsx(sBuyA, sSellA, 21, ta.rsi(close, 55))
+f_rsx(sBuyA, sSellA, 22, ta.rsi(close, 89))
+f_rsx(sBuyA, sSellA, 23, ta.rsi(close, 144))
+
+// ---------- S25-S34 : PULSE 3..12 (follow previous candle every N bars) ----------
+bool cycBuy = close[1] > open[1]
+bool cycSell = close[1] < open[1]
+for n = 3 to 12
+    bool hitN = (bar_index + 1) % n == 0
+    f_set(sBuyA, sSellA, 24 + n - 3, hitN and cycBuy, hitN and cycSell)
+
+// ---------- S35-S38 : SMC FULL / STRUCTURE / FVG / STOCH 5 ----------
+float sAtr = ta.atr(smcAtrLen)
+float sPh = ta.pivothigh(high, smcSwing, smcSwing)
+float sPl = ta.pivotlow(low, smcSwing, smcSwing)
+var float sSwH = na
+var float sSwL = na
+if not na(sPh)
+    sSwH := sPh
+if not na(sPl)
+    sSwL := sPl
+
+float sEq = (sSwH + sSwL) / 2
+bool sPrem = not na(sEq) and close > sEq
+bool sDisc = not na(sEq) and close < sEq
+
+var int sMs = 0
+bool sBullBrk = not na(sSwH) and close > sSwH and close[1] <= sSwH
+bool sBearBrk = not na(sSwL) and close < sSwL and close[1] >= sSwL
+bool sBullChoch = sBullBrk and sMs == -1
+bool sBearChoch = sBearBrk and sMs == 1
+bool sBullBos = sBullBrk and sMs != -1
+bool sBearBos = sBearBrk and sMs != 1
+if sBullBrk
+    sMs := 1
+if sBearBrk
+    sMs := -1
+
+bool sSwpLo = not na(sSwL) and low < sSwL and close > sSwL
+bool sSwpHi = not na(sSwH) and high > sSwH and close < sSwH
+var int sLastSwpLo = na
+var int sLastSwpHi = na
+if sSwpLo
+    sLastSwpLo := bar_index
+if sSwpHi
+    sLastSwpHi := bar_index
+bool sRecSwpLo = not na(sLastSwpLo) and bar_index - sLastSwpLo <= smcWin
+bool sRecSwpHi = not na(sLastSwpHi) and bar_index - sLastSwpHi <= smcWin
+
+bool sBullFvg = bar_index >= 2 and low > high[2]
+bool sBearFvg = bar_index >= 2 and high < low[2]
+var int sLastBullFvg = na
+var int sLastBearFvg = na
+if sBullFvg
+    sLastBullFvg := bar_index
+if sBearFvg
+    sLastBearFvg := bar_index
+bool sRecBullFvg = not na(sLastBullFvg) and bar_index - sLastBullFvg <= smcWin
+bool sRecBearFvg = not na(sLastBearFvg) and bar_index - sLastBearFvg <= smcWin
+
+float sTol = sAtr * smcTol
+bool sDemand = not na(sSwL) and low <= sSwL + sTol and close > sSwL
+bool sSupply = not na(sSwH) and high >= sSwH - sTol and close < sSwH
+
+float sEmaF = ta.ema(close, smcEmaF)
+float sEmaS = ta.ema(close, smcEmaS)
+bool sBullTr = not smcTrend or sEmaF > sEmaS
+bool sBearTr = not smcTrend or sEmaF < sEmaS
+bool cUp = not smcConfirm or close > open
+bool cDn = not smcConfirm or close < open
+
+f_set(sBuyA, sSellA, 34, sDisc and sDemand and sRecSwpLo and sRecBullFvg and sBullTr and cUp, sPrem and sSupply and sRecSwpHi and sRecBearFvg and sBearTr and cDn)
+f_set(sBuyA, sSellA, 35, (sBullChoch or sBullBos) and sBullTr and cUp, (sBearChoch or sBearBos) and sBearTr and cDn)
+f_set(sBuyA, sSellA, 36, sRecBullFvg and sDisc and sBullTr and cUp, sRecBearFvg and sPrem and sBearTr and cDn)
+
+float nxK5 = ta.stoch(close, high, low, 5)
+float nxD5 = ta.sma(nxK5, 3)
+bool nxX5Up = ta.crossover(nxK5, nxD5)
+bool nxX5Dn = ta.crossunder(nxK5, nxD5)
+f_set(sBuyA, sSellA, 37, nxX5Up and nxK5 < 20 and rsi14 > 20 and rsi14 < 70, nxX5Dn and nxK5 > 80 and rsi14 < 80 and rsi14 > 30)
+
+// ---------- S39-S48 : VOLGRP 3..12 (group volume strength) ----------
+f_nxAll(array<bool> ba, array<bool> sa) =>
+    var array<int> gPos = array.new_int(10, 0)
+    var array<float> gBv = array.new_float(10, 0.0)
+    var array<float> gRv = array.new_float(10, 0.0)
+    var array<int> gBc = array.new_int(10, 0)
+    var array<int> gRc = array.new_int(10, 0)
+    if barstate.isconfirmed
+        for k = 0 to 9
+            int g = k + 3
+            int p = array.get(gPos, k)
+            if p == 0
+                array.set(gBv, k, 0.0)
+                array.set(gRv, k, 0.0)
+                array.set(gBc, k, 0)
+                array.set(gRc, k, 0)
+            if close > open
+                array.set(gBv, k, array.get(gBv, k) + nz(volume))
+                array.set(gBc, k, array.get(gBc, k) + 1)
+            else if close < open
+                array.set(gRv, k, array.get(gRv, k) + nz(volume))
+                array.set(gRc, k, array.get(gRc, k) + 1)
+            p := (p + 1) % g
+            array.set(gPos, k, p)
+            float bv = array.get(gBv, k)
+            float rv = array.get(gRv, k)
+            int bc = array.get(gBc, k)
+            int rc = array.get(gRc, k)
+            bool bull = bv > rv or (bv == rv and bc > rc)
+            bool bear = rv > bv or (bv == rv and rc > bc)
+            bool fin = p == 0
+            f_set(ba, sa, 38 + k, fin and bull, fin and bear)
+    true
+
+f_nxAll(sBuyA, sSellA)
+
+// ---------- S49-S50 : DEMA9 / EMA9 TOUCH ----------
+f_touch(array<bool> ba, array<bool> sa, int idx, float ln) =>
+    float tv = aAtr * 0.1
+    bool bA = close > ln and low > ln and math.abs(close - ln) <= tv
+    bool sA = close < ln and high < ln and math.abs(close - ln) <= tv
+    bool bB = low <= ln and open > ln + tv and close < open and close >= ln
+    bool sB = high >= ln and open < ln - tv and close > open and close <= ln
+    f_set(ba, sa, idx, bA or bB, sA or sB)
+
+float dEma1 = ta.ema(close, 9)
+float dEma2 = ta.ema(dEma1, 9)
+f_touch(sBuyA, sSellA, 48, 2 * dEma1 - dEma2)
+f_touch(sBuyA, sSellA, 49, e9)
+
+// ---------- S51-S52 : ZWC / ZWR (zigzag wave, sideways market) ----------
+f_zz(float atrv, float adxv) =>
+    var int zzDir = 0
+    var float zzExt = na
+    var float zzHiP = na
+    var float zzLoP = na
+    bool zwcB = false
+    bool zwcS = false
+    bool zwrB = false
+    bool zwrS = false
+    if barstate.isconfirmed and not na(atrv)
+        bool newUp = false
+        bool newDn = false
+        if zzDir == 0
+            zzDir := 1
+            zzExt := high
+        else if zzDir == 1
+            if high > zzExt
+                zzExt := high
+            else if zzExt - close >= atrv
+                zzHiP := zzExt
+                zzDir := -1
+                zzExt := low
+                newDn := true
+        else
+            if low < zzExt
+                zzExt := low
+            else if close - zzExt >= atrv
+                zzLoP := zzExt
+                zzDir := 1
+                zzExt := high
+                newUp := true
+        bool sideZ = not na(adxv) and adxv < 25.0
+        bool rangeOkZ = not na(zzHiP) and not na(zzLoP) and zzHiP > zzLoP and zzHiP - zzLoP >= 0.5 * atrv and zzHiP - zzLoP <= 8.0 * atrv
+        if sideZ and rangeOkZ
+            float rgZ = zzHiP - zzLoP
+            bool roomDn = close > zzLoP + 0.25 * rgZ
+            bool roomUp = close < zzHiP - 0.25 * rgZ
+            if newDn and roomDn
+                zwcS := true
+            if newUp and roomUp
+                zwcB := true
+            if zzDir == -1 and not newDn and gr1 and rd0 and close < close[1] and roomDn
+                zwrS := true
+            if zzDir == 1 and not newUp and rd1 and gr0 and close > close[1] and roomUp
+                zwrB := true
+    [zwcB, zwcS, zwrB, zwrS]
+
+[zwcB, zwcS, zwrB, zwrS] = f_zz(aAtr, adxZ)
+f_set(sBuyA, sSellA, 50, zwcB, zwcS)
+f_set(sBuyA, sSellA, 51, zwrB, zwrS)
+
+// ---------- S53 VOL SPIKE   S54 RGR   S55 FLW ----------
+float volAvg = ta.sma(volume, 20)
+bool volOk = not na(volume) and volume > 0 and not na(volume[1]) and volume[1] > 0 and not na(volAvg)
+bool volSpike = volOk and volume >= 1.5 * volume[1] and volume >= volAvg
+bool volStrong = rngC > 0 and bodyPct >= 40.0
+f_set(sBuyA, sSellA, 52, volSpike and volStrong and gr0, volSpike and volStrong and rd0)
+f_set(sBuyA, sSellA, 53, rd2 and gr1 and rd0, gr2 and rd1 and gr0)
+
+float buyV = rngC > 0 ? nz(volume) * (close - low) / rngC : 0.0
+float sellV = rngC > 0 ? nz(volume) * (high - close) / rngC : 0.0
+float vSum = nz(volume) + nz(volume[1])
+float pressure = vSum > 0 ? (buyV + nz(buyV[1]) - sellV - nz(sellV[1])) / vSum : 0.0
+bool flwOk = not na(volAvg) and volume > 0 and volume >= volAvg
+f_set(sBuyA, sSellA, 54, flwOk and pressure >= 0.5 and gr0, flwOk and pressure <= -0.5 and rd0)
+
+// ---------- S56 : RND (round number endings) ----------
+f_tokens(string s) =>
+    string s2 = str.replace_all(str.replace_all(str.replace_all(s, '-', ','), '.', ''), ' ', '')
+    array<string> parts = str.split(s2, ',')
+    array<string> res = array.new_string()
+    if array.size(parts) > 0
+        for i = 0 to array.size(parts) - 1
+            string t = str.trim(array.get(parts, i))
+            if str.length(t) > 0 and not na(str.tonumber(t))
+                array.push(res, t)
+    res
+
+f_roundClose(array<string> toks, float px, int tolTicks) =>
+    bool hit = false
+    float mt = syminfo.mintick
+    int ct = int(math.round(px / mt))
+    int n = array.size(toks)
+    if n > 0
+        for i = 0 to n - 1
+            string t = array.get(toks, i)
+            int len = str.length(t)
+            int tv = int(str.tonumber(t))
+            int md = int(math.pow(10, len))
+            int r = ((ct - tv) % md + md) % md
+            int d = math.min(r, md - r)
+            if d <= tolTicks and not hit
+                hit := true
+    hit
+
+var array<string> rndBuyTok = f_tokens(rndBuyStr)
+var array<string> rndSellTok = f_tokens(rndSellStr)
+f_set(sBuyA, sSellA, 55, f_roundClose(rndBuyTok, close, 1), f_roundClose(rndSellTok, close, 1))
+
+// ---------- S57 PPR   S58 TRC   S59 CCP   S60 EMT ----------
+float pprTol = 0.1 * aAtr
+bool wickUp2 = rngC > 0 and rngC[1] > 0 and upperW >= rngC * 0.2 and upperW[1] >= rngC[1] * 0.2
+bool wickLo2 = rngC > 0 and rngC[1] > 0 and lowerW >= rngC * 0.2 and lowerW[1] >= rngC[1] * 0.2
+f_set(sBuyA, sSellA, 56, wickLo2 and math.abs(low - low[1]) <= pprTol, wickUp2 and math.abs(high - high[1]) <= pprTol)
+
+float trcRedBody = open[3] - close[3]
+float trcGreenBody = close[3] - open[3]
+bool trcDn = rd3 and gr2 and gr1 and gr0 and trcRedBody >= 0.2 * aAtr and close >= close[3] + trcRedBody * 0.5
+bool trcUp = gr3 and rd2 and rd1 and rd0 and trcGreenBody >= 0.2 * aAtr and close <= close[3] - trcGreenBody * 0.5
+f_set(sBuyA, sSellA, 57, trcUp, trcDn)
+
+f_set(sBuyA, sSellA, 58, gr3 and rd2 and gr1 and rd0, rd3 and gr2 and rd1 and gr0)
+
+bool emtB = not na(e9) and open > e9 and low <= e9
+bool emtS = not na(e9) and not emtB and open < e9 and high >= e9
+f_set(sBuyA, sSellA, 59, emtB, emtS)
+
+// ---------- S61-S72 : BAND 2..13 ----------
+f_band(array<bool> ba, array<bool> sa, int idx, int len) =>
+    float mid = ta.sma(close, len)
+    float dv = ta.stdev(close, len)
+    float up = mid + bandDev * dv
+    float lo = mid - bandDev * dv
+    float upP = mid[1] + bandDev * dv[1]
+    float loP = mid[1] - bandDev * dv[1]
+    bool b = close < lo and (not bandClean or close[1] >= loP)
+    bool s = close > up and (not bandClean or close[1] <= upP)
+    f_set(ba, sa, idx, b, s)
+
+f_band(sBuyA, sSellA, 60, 2)
+f_band(sBuyA, sSellA, 61, 3)
+f_band(sBuyA, sSellA, 62, 4)
+f_band(sBuyA, sSellA, 63, 5)
+f_band(sBuyA, sSellA, 64, 6)
+f_band(sBuyA, sSellA, 65, 7)
+f_band(sBuyA, sSellA, 66, 8)
+f_band(sBuyA, sSellA, 67, 9)
+f_band(sBuyA, sSellA, 68, 10)
+f_band(sBuyA, sSellA, 69, 11)
+f_band(sBuyA, sSellA, 70, 12)
+f_band(sBuyA, sSellA, 71, 13)
+
+// ---------- S73 SMA10 X   S74 SMA5 X ----------
+float sma10 = ta.sma(close, 10)
+float sma5 = ta.sma(close, 5)
+f_set(sBuyA, sSellA, 72, ta.crossover(close, sma10), ta.crossunder(close, sma10))
+f_set(sBuyA, sSellA, 73, ta.crossover(close, sma5), ta.crossunder(close, sma5))
+
+// ---------- S75 : VWAP RSI EMA (with cooldown) ----------
+float vwapV = ta.vwap(hlc3)
+float rsi7 = ta.rsi(close, 7)
+var int vwCd = 0
+bool vwCallRaw = close > vwapV and rsi7 > 50 and close > e21
+bool vwPutRaw = close < vwapV and rsi7 < 50 and close < e21
+bool vwB = vwCd <= 0 and vwCallRaw
+bool vwS = vwCd <= 0 and not vwCallRaw and vwPutRaw
+vwCd := vwCd <= 0 ? (vwB or vwS ? 5 : 0) : vwCd - 1
+f_set(sBuyA, sSellA, 74, vwB, vwS)
+
+// ---------- S76 BB14+EMA   S77 BB9   S78 MARUF BAND ----------
+bool emaUp = ta.crossover(e9, e21)
+bool emaDn = ta.crossunder(e9, e21)
+float bb14 = ta.sma(close, 14)
+float bbDv14 = 2.0 * ta.stdev(close, 14)
+float bbUp14 = bb14 + bbDv14
+float bbLo14 = bb14 - bbDv14
+f_set(sBuyA, sSellA, 75, (close < bbLo14 and not (close[1] < bbLo14[1])) or emaUp, (close > bbUp14 and not (close[1] > bbUp14[1])) or emaDn)
+
+float bb9 = ta.sma(close, 9)
+float bbDv9 = 1.2 * ta.stdev(close, 9)
+float bbUp9 = bb9 + bbDv9
+float bbLo9 = bb9 - bbDv9
+f_set(sBuyA, sSellA, 76, close < bbLo9 and not (close[1] < bbLo9[1]), close > bbUp9 and not (close[1] > bbUp9[1]))
+
+float mfMid = ta.sma(close, 4)
+float mfSd = ta.stdev(close, 4)
+float mfUp = mfMid + 0.4 * mfSd
+float mfLo = mfMid - 0.4 * mfSd
+float mfUpP = mfMid[1] + 0.4 * mfSd[1]
+float mfLoP = mfMid[1] - 0.4 * mfSd[1]
+f_set(sBuyA, sSellA, 77, e21 > e9 and close < mfLo and close[1] >= mfLoP, e21 < e9 and close > mfUp and close[1] <= mfUpP)
+
+// ---------- S79 : FOREX (MACD / breakout / BOS / sweep / SR / FVG / OB / MA cross) ----------
+float fxRes20 = ta.highest(high, 20)[1]
+float fxSup20 = ta.lowest(low, 20)[1]
+var float fxLastH = na
+var float fxLastL = na
+if not na(pv5H)
+    fxLastH := pv5H
+if not na(pv5L)
+    fxLastL := pv5L
+bool fxMacdUp = ta.crossover(macdLine, signalLine)
+bool fxMacdDn = ta.crossunder(macdLine, signalLine)
+bool fxBosUp = ta.crossover(close, fxLastH)
+bool fxBosDn = ta.crossunder(close, fxLastL)
+bool fxSrUp = ta.crossover(close, fxRes20)
+bool fxSrDn = ta.crossunder(close, fxSup20)
+bool fxBuy = fxMacdUp or close > fxRes20 or (not na(fxLastH) and fxBosUp) or (low < fxSup20 and close > fxSup20) or fxSrUp or sBullFvg or (rd1 and close > high[1]) or emaUp
+bool fxSell = fxMacdDn or close < fxSup20 or (not na(fxLastL) and fxBosDn) or (high > fxRes20 and close < fxRes20) or fxSrDn or sBearFvg or (gr1 and close < low[1]) or emaDn
+f_set(sBuyA, sSellA, 78, fxBuy, fxSell)
+
+// ---------- S80 : CANDLE PAT (candle patterns, no S/R levels) ----------
+float qNorm = 0.3 * aAtr
+float sum3 = bodyAbs[1] + bodyAbs[2] + bodyAbs[3]
+bool pTrUp = close[2] > close[6]
+bool pTrDn = close[2] < close[6]
+bool q3 = rd0 and rd1 and rd2 and rd3 and sum3 > 0 and bodyAbs >= sum3 * 0.7 and bodyAbs <= sum3 * 1.3
+bool q4 = gr0 and gr1 and gr2 and gr3 and sum3 > 0 and bodyAbs >= sum3 * 0.7 and bodyAbs <= sum3 * 1.3
+bool q9 = rd2 and rd1 and gr0 and open <= math.min(close[1], close[2]) and close >= math.max(open[1], open[2])
+bool q10 = gr2 and gr1 and rd0 and open >= math.max(close[1], close[2]) and close <= math.min(open[1], open[2])
+bool q17 = rd3 and rd2 and rd1 and bodyAbs[2] <= 0.85 * bodyAbs[3] and bodyAbs[1] <= 0.85 * bodyAbs[2] and gr0 and open <= close[1] and close >= open[1]
+bool q18 = gr3 and gr2 and gr1 and bodyAbs[2] <= 0.85 * bodyAbs[3] and bodyAbs[1] <= 0.85 * bodyAbs[2] and rd0 and open >= close[1] and close <= open[1]
+bool q19 = pTrDn and gr1 and rd0 and low >= low[1] and close >= open[1] and close <= close[1]
+bool q20 = pTrUp and rd1 and gr0 and high <= high[1] and close <= open[1] and close >= close[1]
+bool q21 = gr1 and bodyAbs[1] >= qNorm and rd0 and lowerW > math.max(upperW[1], lowerW[1]) and close >= (open[1] + close[1]) / 2.0
+bool q22 = rd1 and bodyAbs[1] >= qNorm and gr0 and upperW > math.max(upperW[1], lowerW[1]) and close <= (open[1] + close[1]) / 2.0
+bool q23 = gr3 and gr2 and gr1 and rd0 and open >= math.max(close[1], close[2], close[3]) and close <= math.min(open[1], open[2], open[3])
+bool q24 = rd3 and rd2 and rd1 and gr0 and open <= math.min(close[1], close[2], close[3]) and close >= math.max(open[1], open[2], open[3])
+bool q25 = rd2 and gr1 and open[1] <= close[2] and close[1] >= open[2] and rd0 and close > open[2]
+bool q26 = gr2 and rd1 and open[1] >= close[2] and close[1] <= open[2] and gr0 and close < open[2]
+bool q27 = gr4 and bodyAbs[4] >= 0.8 * aAtr and rd3 and rd2 and rd1 and math.min(close[1], close[2], close[3]) >= open[4] and gr0 and bodyAbs >= 0.8 * aAtr and open <= math.min(close[1], close[2], close[3]) and close >= math.max(open[1], open[2], open[3]) and close > close[4]
+bool q28 = rd4 and bodyAbs[4] >= 0.8 * aAtr and gr3 and gr2 and gr1 and math.max(close[1], close[2], close[3]) <= open[4] and rd0 and bodyAbs >= 0.8 * aAtr and open >= math.max(close[1], close[2], close[3]) and close <= math.min(open[1], open[2], open[3]) and close < close[4]
+bool q29 = rd2 and gr1 and close[1] > open[2] and rd0 and math.abs(close - open[2]) <= 0.15 * aAtr
+bool q30 = gr2 and rd1 and close[1] < open[2] and gr0 and math.abs(close - open[2]) <= 0.15 * aAtr
+bool pcShape = rngC > 0 and rngC >= 0.3 * aAtr and bodyPct <= 30.0
+bool pcDown = pcShape and upperW / rngC * 100.0 >= 50.0 and upperW >= 2.0 * bodyAbs and upperW > lowerW * 1.5
+bool pcUp = pcShape and lowerW / rngC * 100.0 >= 50.0 and lowerW >= 2.0 * bodyAbs and lowerW > upperW * 1.5
+f_set(sBuyA, sSellA, 79, q3 or q10 or q17 or q20 or q21 or q23 or q25 or q27 or q29 or pcUp, q4 or q9 or q18 or q19 or q22 or q24 or q26 or q28 or q30 or pcDown)
+
+// ---------- S81 BB20 TOUCH   S82 AO TURN   S83 EXHAUST ----------
+[bbBasis, bbUpper, bbLower] = ta.bb(close, 20, 2.0)
+f_set(sBuyA, sSellA, 80, low <= bbLower and close > bbLower, high >= bbUpper and close < bbUpper)
+
+float aoV = ta.sma(hl2, 5) - ta.sma(hl2, 34)
+f_set(sBuyA, sSellA, 81, aoV > aoV[1] and aoV[1] < aoV[2] and aoV[2] < aoV[3], aoV < aoV[1] and aoV[1] > aoV[2] and aoV[2] > aoV[3])
+
+float exLow20 = ta.lowest(low, 20)[2]
+float exHigh20 = ta.highest(high, 20)[2]
+bool exBuy = rd2 and rd3 and rd4 and bodyPct[1] <= 35.0 and low[1] <= exLow20 + 0.3 * aAtr[1] and gr0 and bodyPct >= 60.0 and close > high[1]
+bool exSell = gr2 and gr3 and gr4 and bodyPct[1] <= 35.0 and high[1] >= exHigh20 - 0.3 * aAtr[1] and rd0 and bodyPct >= 60.0 and close < low[1]
+f_set(sBuyA, sSellA, 82, exBuy, exSell)
+
+// ---------- S84-S90 : VORTEX / EAGLE MA / MKR / SR BREAK / COMBO / REVERSAL / AUTO CYCLE ----------
+// S84 VORTEX : EMA1 vs EMA100 trend + RSI(1) cross of 50
+float vxFast = ta.ema(close, 1)
+float vxSlow = ta.ema(close, 100)
+float vxRsi = ta.rsi(close, 1)
+f_set(sBuyA, sSellA, 83, vxFast > vxSlow and ta.crossover(vxRsi, 50), vxFast < vxSlow and ta.crossunder(vxRsi, 50))
+
+// S85 EAGLE MA : EMA1 - SMA34 oscillator against its 4-SMA signal
+float egFast = ta.ema(close, 1)
+float egSlow = ta.sma(close, 34)
+float egDiff = egFast - egSlow
+float egSig = ta.sma(egDiff, 4)
+float egSlope = egDiff - egDiff[1]
+bool egBuy = ta.crossover(egDiff, egSig) or (egDiff > egSig and egSlope > 0 and egSlope[1] <= 0)
+bool egSell = ta.crossunder(egDiff, egSig) or (egDiff < egSig and egSlope < 0 and egSlope[1] >= 0)
+f_set(sBuyA, sSellA, 84, egBuy, egSell)
+
+// S86 MKR TURN : stoch(14,3,3) cross out of low / high zone
+float mkK = ta.sma(ta.stoch(close, high, low, 14), 3)
+float mkD = ta.sma(mkK, 3)
+bool mkBuy = ta.crossover(mkK, mkD) and mkK[1] < 38
+bool mkSell = ta.crossunder(mkK, mkD) and mkK[1] > 62
+f_set(sBuyA, sSellA, 85, mkBuy, mkSell)
+
+// S87 SR BREAK : 8-bar micro breakout with candle confirmation
+float xLocH = ta.highest(high, 8)[1]
+float xLocL = ta.lowest(low, 8)[1]
+bool srBuy = ta.crossover(close, xLocH) and close > open
+bool srSell = ta.crossunder(close, xLocL) and close < open
+f_set(sBuyA, sSellA, 86, srBuy, srSell)
+
+// S88 EAGLE COMBO : Trend Pro alignment + (EAGLE MA or MKR or SR BREAK) + real body
+float tpFast = ta.ema(close, 21)
+float tpSlow = ta.ema(close, 55)
+float tpBase = ta.ema(close, 200)
+bool tpBull = (close > tpSlow and tpFast >= tpSlow) or close > tpBase
+bool tpBody = bodyAbs >= aAtr * 0.15
+f_set(sBuyA, sSellA, 87, tpBull and (egBuy or mkBuy or srBuy) and tpBody, not tpBull and (egSell or mkSell or srSell) and tpBody)
+
+// S89 REVERSAL / S90 AUTO CYCLE : clustered cycle (3 signals, 2-bar gap, then 5 / 4 bar rest)
+f_cycle(bool autoM, float k, bool bullPro, float osc) =>
+    var int sigIn = 0
+    var int phase = 0
+    var int reqGap = 0
+    var int lastIdx = -9999
+    bool cb = false
+    bool cs = false
+    if barstate.isconfirmed
+        bool gapOk = lastIdx == -9999 or bar_index - lastIdx > reqGap
+        if gapOk
+            if autoM
+                if bullPro and osc > 0
+                    cb := true
+                else
+                    cs := true
+            else
+                if close > open or k > 50
+                    cs := true
+                else
+                    cb := true
+            lastIdx := bar_index
+            sigIn += 1
+            if sigIn < 3
+                reqGap := 2
+            else
+                sigIn := 0
+                if phase == 0
+                    reqGap := 5
+                    phase := 1
+                else
+                    reqGap := 4
+                    phase := 0
+    [cb, cs]
+
+[cyRb, cyRs] = f_cycle(false, mkK, tpBull, egDiff)
+[cyAb, cyAs] = f_cycle(true, mkK, tpBull, egDiff)
+f_set(sBuyA, sSellA, 88, cyRb, cyRs)
+f_set(sBuyA, sSellA, 89, cyAb, cyAs)
+
+
+// ---------- S91-S131 : binary logic strategies ----------
+// shared data
+float n_hi20 = ta.highest(high, 20)
+float n_lo20 = ta.lowest(low, 20)
+float n_hi60p = ta.highest(high, 60)[1]
+float n_lo60p = ta.lowest(low, 60)[1]
+float n_pH3 = ta.pivothigh(high, 3, 3)
+float n_pL3 = ta.pivotlow(low, 3, 3)
+
+// group filters used by the M strategies (GC = EMA21 + VWAP | G1 = ATR + EMA + VWAP + TREND | G2 not needed)
+float n_fEma = ta.ema(close, 21)
+int n_emaDir = close > n_fEma ? 1 : close < n_fEma ? -1 : 0
+int n_vwDir = close > vwapV ? 1 : close < vwapV ? -1 : 0
+float n_g5 = math.sum(close > open ? 1.0 : 0.0, 5)
+float n_r5 = math.sum(close < open ? 1.0 : 0.0, 5)
+int n_trDir = n_g5 > n_r5 ? 1 : n_r5 > n_g5 ? -1 : 0
+float n_atr50 = ta.sma(aAtr, 50)
+bool n_atrOk = not na(n_atr50) and aAtr >= n_atr50 * 0.5
+bool n_gcB = n_emaDir == 1 and n_vwDir == 1
+bool n_gcS = n_emaDir == -1 and n_vwDir == -1
+bool n_g1B = n_atrOk and n_gcB and n_trDir == 1
+bool n_g1S = n_atrOk and n_gcS and n_trDir == -1
+
+// trendline pivot memory (confirmed bars only)
+var array<int> n_t1HiB = array.new_int()
+var array<float> n_t1HiV = array.new_float()
+var array<int> n_t1LoB = array.new_int()
+var array<float> n_t1LoV = array.new_float()
+var array<int> n_t8HiB = array.new_int()
+var array<float> n_t8HiV = array.new_float()
+var array<int> n_t8LoB = array.new_int()
+var array<float> n_t8LoV = array.new_float()
+if barstate.isconfirmed and not na(aAtr)
+    if not na(n_pH3)
+        array.push(n_t1HiB, bar_index - 3)
+        array.push(n_t1HiV, n_pH3)
+        if array.size(n_t1HiB) > 8
+            array.shift(n_t1HiB)
+            array.shift(n_t1HiV)
+    if not na(n_pL3)
+        array.push(n_t1LoB, bar_index - 3)
+        array.push(n_t1LoV, n_pL3)
+        if array.size(n_t1LoB) > 8
+            array.shift(n_t1LoB)
+            array.shift(n_t1LoV)
+    if not na(pv5H)
+        array.push(n_t8HiB, bar_index - 5)
+        array.push(n_t8HiV, pv5H)
+        if array.size(n_t8HiB) > 6
+            array.shift(n_t8HiB)
+            array.shift(n_t8HiV)
+    if not na(pv5L)
+        array.push(n_t8LoB, bar_index - 5)
+        array.push(n_t8LoV, pv5L)
+        if array.size(n_t8LoB) > 6
+            array.shift(n_t8LoB)
+            array.shift(n_t8LoV)
+
+// trendline touch from the last two pivots (sup = support line = BUY | cc = candle must close back over the line)
+f_nmtl(array<int> xs, array<float> ys, bool sup, bool cc) =>
+    bool hit = false
+    int n = array.size(xs)
+    if n >= 2
+        int xa = array.get(xs, n - 2)
+        float ya = array.get(ys, n - 2)
+        int dx = array.get(xs, n - 1) - xa
+        if dx >= 3 and dx <= 40
+            float sl = (array.get(ys, n - 1) - ya) / dx
+            float v = ya + sl * (bar_index - xa)
+            float tol = 0.05 * aAtr
+            bool clean = true
+            for k = xa + 1 to bar_index - 1
+                float lv = ya + sl * (k - xa)
+                float edgeP = sup ? math.min(open[bar_index - k], close[bar_index - k]) : math.max(open[bar_index - k], close[bar_index - k])
+                if sup ? edgeP < lv - tol : edgeP > lv + tol
+                    clean := false
+                    break
+            if clean
+                hit := sup ? (low <= v + 0.15 * aAtr and (not cc or close > v)) : (high >= v - 0.15 * aAtr and (not cc or close < v))
+    hit
+
+// trendline rejection (touch + 30% wick + candle colour)
+f_nrej(array<int> xs, array<float> ys, bool sup) =>
+    bool hit = false
+    int n = array.size(xs)
+    if n >= 2
+        int xa = array.get(xs, n - 2)
+        float ya = array.get(ys, n - 2)
+        int dx = array.get(xs, n - 1) - xa
+        if dx >= 3 and dx <= 40
+            float sl = (array.get(ys, n - 1) - ya) / dx
+            float v = ya + sl * (bar_index - xa)
+            if sup
+                hit := low <= v + 0.15 * aAtr and close > v and rngC > 0 and (math.min(open, close) - low) / rngC >= 0.30 and gr0
+            else
+                hit := high >= v - 0.15 * aAtr and close < v and rngC > 0 and (high - math.max(open, close)) / rngC >= 0.30 and rd0
+    hit
+
+bool n_cf = barstate.isconfirmed and not na(aAtr)
+bool n_m1rB = n_cf and f_nmtl(n_t1LoB, n_t1LoV, true, true)
+bool n_m1rS = n_cf and f_nmtl(n_t1HiB, n_t1HiV, false, true)
+bool n_m2rB = n_cf and f_nrej(n_t1LoB, n_t1LoV, true)
+bool n_m2rS = n_cf and f_nrej(n_t1HiB, n_t1HiV, false)
+bool n_m8rB = n_cf and f_nmtl(n_t8LoB, n_t8LoV, true, false)
+bool n_m8rS = n_cf and f_nmtl(n_t8HiB, n_t8HiV, false, false)
+
+// S91 TL TOUCH   S92 TL REJECT
+f_set(sBuyA, sSellA, 90, n_m1rB and n_gcB, n_m1rS and n_gcS)
+f_set(sBuyA, sSellA, 91, n_m2rB and n_gcB, n_m2rS and n_gcS)
+
+// S93 COLOR PUSH : strong candle continues the strong previous candle
+bool n_m4B = n_cf and gr1 and gr0 and bodyPct >= 60 and rngC[1] > 0 and math.abs(close[1] - open[1]) / rngC[1] >= 0.6 and math.abs(close[1] - open[1]) >= 0.3 * aAtr and close > high[1]
+bool n_m4S = n_cf and rd1 and rd0 and bodyPct >= 60 and rngC[1] > 0 and math.abs(close[1] - open[1]) / rngC[1] >= 0.6 and math.abs(close[1] - open[1]) >= 0.3 * aAtr and close < low[1]
+f_set(sBuyA, sSellA, 92, n_m4B and n_gcB, n_m4S and n_gcS)
+
+// S94 EMA PULL : EMA9 / EMA21 trend pullback
+bool n_m5B = n_cf and e9 > e21 and e9 > e9[1] and low <= e9 and close > e9 and gr0 and close[1] > e21
+bool n_m5S = n_cf and e9 < e21 and e9 < e9[1] and high >= e9 and close < e9 and rd0 and close[1] < e21
+f_set(sBuyA, sSellA, 93, n_m5B and n_gcB, n_m5S and n_gcS)
+
+// S95 RND REJ : round number rejection
+float n_m6Step = syminfo.mintick * 50
+float n_m6Near = math.round(close / n_m6Step) * n_m6Step
+float n_m6Tol = 0.05 * aAtr
+bool n_m6S = n_cf and high >= n_m6Near - n_m6Tol and close < n_m6Near and n_m6Near > math.max(open, close) and (high - math.max(open, close)) / math.max(rngC, 0.000001) >= 0.4 and rd0
+bool n_m6B = n_cf and low <= n_m6Near + n_m6Tol and close > n_m6Near and n_m6Near < math.min(open, close) and (math.min(open, close) - low) / math.max(rngC, 0.000001) >= 0.4 and gr0
+f_set(sBuyA, sSellA, 94, n_m6B and n_gcB, n_m6S and n_gcS)
+
+// S96 SWING TL : swing (5-bar pivot) trendline
+f_set(sBuyA, sSellA, 95, n_m8rB and n_g1B, n_m8rS and n_g1S)
+
+// S97 Q30 PAT : 16 candle patterns suite
+bool n_q30B = n_cf and ((rd1 and close > open[1] and gr0) or (gr0 and gr1 and gr2 and gr3 and gr4 and bodyAbs >= bodyAbs[1]) or (bodyPct <= 10 and not na(pv5L) and low <= pv5L + 0.2 * aAtr) or (gr3 and close[2] > high[3] and rd1 and gr0 and close > high[1]) or (rd1 and rd2 and gr0 and close > open[1] and open < close[1]) or (rd2 and bodyAbs[2] > aAtr * 0.6 and rd1 and high[1] <= high[2] and low[1] >= low[2] and gr0 and close > high[2]) or (gr3 and close[3] > high[2] and rd2 and gr1 and close[1] > high[2]) or (close > high[1] and gr0 and high[1] < n_lo60p) or (rd1 and rd2 and rd3 and bodyAbs < bodyAbs[1] and bodyAbs[1] < bodyAbs[2] and gr0 and close > open[1]) or (low >= low[1] and high <= high[1] and close > (high[1] + low[1]) / 2) or (gr1 and bodyAbs[1] > aAtr * 0.5 and rd0 and lowerW > bodyAbs * 2 and close > (high + low) / 2) or (rd1 and rd2 and rd3 and gr0 and bodyAbs > bodyAbs[1] * 2) or (gr2 and rd1 and high[1] < high[2] and low[1] > low[2] and gr0 and close > high[2]) or (gr4 and bodyAbs[4] >= 0.8 * aAtr and rd3 and rd2 and rd1 and high[3] < high[4] and gr0 and close > high[4]) or (gr2 and rd1 and gr0 and math.abs(close[2] - close) <= 0.1 * aAtr) or (rngC > 0 and lowerW >= 0.5 * rngC and lowerW >= bodyAbs * 2))
+bool n_q30S = n_cf and ((gr1 and close < open[1] and rd0) or (rd0 and rd1 and rd2 and rd3 and rd4 and bodyAbs >= bodyAbs[1]) or (bodyPct <= 10 and not na(pv5H) and high >= pv5H - 0.2 * aAtr) or (rd3 and close[2] < low[3] and gr1 and rd0 and close < low[1]) or (gr1 and gr2 and rd0 and close < open[1] and open > close[1]) or (gr2 and bodyAbs[2] > aAtr * 0.6 and gr1 and high[1] <= high[2] and low[1] >= low[2] and rd0 and close < low[2]) or (rd3 and close[3] < low[2] and gr2 and rd1 and close[1] < low[2]) or (close < low[1] and rd0 and low[1] > n_hi60p) or (gr1 and gr2 and gr3 and bodyAbs < bodyAbs[1] and bodyAbs[1] < bodyAbs[2] and rd0 and close < open[1]) or (low >= low[1] and high <= high[1] and close < (high[1] + low[1]) / 2) or (rd1 and bodyAbs[1] > aAtr * 0.5 and gr0 and upperW > bodyAbs * 2 and close < (high + low) / 2) or (gr1 and gr2 and gr3 and rd0 and bodyAbs > bodyAbs[1] * 2) or (rd2 and gr1 and high[1] < high[2] and low[1] > low[2] and rd0 and close < low[2]) or (rd4 and bodyAbs[4] >= 0.8 * aAtr and gr3 and gr2 and gr1 and low[3] > low[4] and rd0 and close < low[4]) or (rd2 and gr1 and rd0 and math.abs(close[2] - close) <= 0.1 * aAtr) or (rngC > 0 and upperW >= 0.5 * rngC and upperW >= bodyAbs * 2))
+f_set(sBuyA, sSellA, 96, n_q30B and n_g1B, n_q30S and n_g1S)
+
+// S98 BF COMBO / S99 FOREX 8 / S100 BINARY 10
+var float n_lHi = na
+var bool n_hiBrk = false
+var float n_lLo = na
+var bool n_loBrk = false
+bool n_bfF3 = false
+bool n_bfF3s = false
+if barstate.isconfirmed
+    if not na(pv5H)
+        n_lHi := pv5H
+        n_hiBrk := false
+    if not na(pv5L)
+        n_lLo := pv5L
+        n_loBrk := false
+    if not na(n_lHi) and not n_hiBrk and na(pv5H) and close > n_lHi
+        n_hiBrk := true
+    if not na(n_lLo) and not n_loBrk and na(pv5L) and close < n_lLo
+        n_loBrk := true
+    n_bfF3 := not na(n_lHi) and close > n_lHi and not n_hiBrk
+    n_bfF3s := not na(n_lLo) and close < n_lLo and not n_loBrk
+
+bool n_bB1 = rd1 and bodyPct[1] >= 70 and math.abs(close[1] - open[1]) >= 0.8 * aAtr and gr2 and gr3 and gr0
+bool n_bB2 = e21 > e21[1] and close > e21 and close[1] > e21[1] and close[2] > e21[2] and low <= e21 and gr0
+bool n_bB3 = not na(pv5L) and low <= pv5L + 0.1 * aAtr and close > pv5L and gr0
+bool n_bB4 = low <= bbLower and close > bbLower and gr0
+bool n_bB5 = aoV > aoV[1] and aoV[1] < aoV[2] and aoV[2] < aoV[3]
+bool n_bB6 = not na(pv5L) and low <= pv5L + 0.6 * aAtr and close > pv5L and gr0
+bool n_bB7 = rd1 and rd2 and rd3 and bodyPct <= 35 and low <= n_lo20 and gr0 and close > open[1] and bodyPct >= 60
+bool n_bB8 = e21 > e21[1] and low <= e21 + 0.3 * aAtr and close > e21 and gr0
+bool n_bB10 = upperW < lowerW and lowerW >= 0.8 * aAtr and e9 > e21
+bool n_bS1 = gr1 and bodyPct[1] >= 70 and math.abs(close[1] - open[1]) >= 0.8 * aAtr and rd2 and rd3 and rd0
+bool n_bS2 = e21 < e21[1] and close < e21 and close[1] < e21[1] and close[2] < e21[2] and high >= e21 and rd0
+bool n_bS3 = not na(pv5H) and high >= pv5H - 0.1 * aAtr and close < pv5H and rd0
+bool n_bS4 = high >= bbUpper and close < bbUpper and rd0
+bool n_bS5 = aoV < aoV[1] and aoV[1] > aoV[2] and aoV[2] > aoV[3]
+bool n_bS6 = not na(pv5H) and high >= pv5H - 0.6 * aAtr and close < pv5H and rd0
+bool n_bS7 = gr1 and gr2 and gr3 and bodyPct <= 35 and high >= n_hi20 and rd0 and close < open[1] and bodyPct >= 60
+bool n_bS8 = e21 < e21[1] and high >= e21 - 0.3 * aAtr and close < e21 and rd0
+bool n_bS10 = lowerW < upperW and upperW >= 0.8 * aAtr and e9 < e21
+int n_binBuy = (n_bB1 ? 1 : 0) + (n_bB2 ? 1 : 0) + (n_bB3 ? 1 : 0) + (n_bB4 ? 1 : 0) + (n_bB5 ? 1 : 0) + (n_bB6 ? 1 : 0) + (n_bB7 ? 1 : 0) + (n_bB8 ? 1 : 0) + (n_m1rB ? 1 : 0) + (n_bB10 ? 1 : 0)
+int n_binSell = (n_bS1 ? 1 : 0) + (n_bS2 ? 1 : 0) + (n_bS3 ? 1 : 0) + (n_bS4 ? 1 : 0) + (n_bS5 ? 1 : 0) + (n_bS6 ? 1 : 0) + (n_bS7 ? 1 : 0) + (n_bS8 ? 1 : 0) + (n_m1rS ? 1 : 0) + (n_bS10 ? 1 : 0)
+int n_fxBuy = (ta.crossover(macdLine, signalLine) ? 1 : 0) + (close > n_hi20[1] ? 1 : 0) + (n_bfF3 ? 1 : 0) + (low < n_lo20[1] and close > n_lo20[1] ? 1 : 0) + (close > n_hi20 ? 1 : 0) + (low > high[2] ? 1 : 0) + (close > high[1] and rd1 ? 1 : 0) + (emaUp ? 1 : 0)
+int n_fxSell = (ta.crossunder(macdLine, signalLine) ? 1 : 0) + (close < n_lo20[1] ? 1 : 0) + (n_bfF3s ? 1 : 0) + (high > n_hi20[1] and close < n_hi20[1] ? 1 : 0) + (close < n_lo20 ? 1 : 0) + (high < low[2] ? 1 : 0) + (close < low[1] and gr1 ? 1 : 0) + (emaDn ? 1 : 0)
+f_set(sBuyA, sSellA, 97, n_cf and (n_binBuy >= 2 or n_fxBuy >= 3) and n_g1B, n_cf and (n_binSell >= 2 or n_fxSell >= 3) and n_g1S)
+f_set(sBuyA, sSellA, 98, n_cf and n_fxBuy >= 3 and n_fxBuy > n_fxSell and n_g1B, n_cf and n_fxSell >= 3 and n_fxSell > n_fxBuy and n_g1S)
+f_set(sBuyA, sSellA, 99, n_cf and n_binBuy >= 2 and n_binBuy > n_binSell and n_g1B, n_cf and n_binSell >= 2 and n_binSell > n_binBuy and n_g1S)
+
+// S101-S120 : SMX STP DON VWP KLT ENG PIN INS CLX OBV RSI STO CCI MOM ROC BBW ATR WPR ADX AWO
+f_set(sBuyA, sSellA, 100, emaUp, emaDn)
+f_set(sBuyA, sSellA, 101, stDir == -1 and stDir[1] == 1, stDir == 1 and stDir[1] == -1)
+f_set(sBuyA, sSellA, 102, close > n_hi20[1], close < n_lo20[1])
+f_set(sBuyA, sSellA, 103, ta.crossover(close, vwapV), ta.crossunder(close, vwapV))
+float n_kcBasis = ta.ema(close, 20)
+float n_kcRng = ta.ema(ta.tr, 20)
+float n_kcUp = n_kcBasis + 2.0 * n_kcRng
+float n_kcDn = n_kcBasis - 2.0 * n_kcRng
+f_set(sBuyA, sSellA, 104, low <= n_kcDn and close > n_kcDn, high >= n_kcUp and close < n_kcUp)
+f_set(sBuyA, sSellA, 105, rd1 and gr0 and close > open[1] and open < close[1], gr1 and rd0 and close < open[1] and open > close[1])
+f_set(sBuyA, sSellA, 106, rngC > 0 and lowerW > bodyAbs * 2 and lowerW > upperW * 2 and close > open, rngC > 0 and upperW > bodyAbs * 2 and upperW > lowerW * 2 and close < open)
+bool n_insSetup = high[1] <= high[2] and low[1] >= low[2]
+f_set(sBuyA, sSellA, 107, n_insSetup[1] and close > high[1], n_insSetup[1] and close < low[1])
+bool n_clxHiV = volume > ta.sma(volume, 20) * 2.5
+f_set(sBuyA, sSellA, 108, n_clxHiV and low < low[1] and close > open and close > (high + low) / 2, n_clxHiV and high > high[1] and close < open and close < (high + low) / 2)
+float n_obv = ta.cum(math.sign(ta.change(close)) * nz(volume))
+f_set(sBuyA, sSellA, 109, close < close[3] and n_obv > n_obv[3] and gr0, close > close[3] and n_obv < n_obv[3] and rd0)
+f_set(sBuyA, sSellA, 110, rsi14 < 30 and rsi14 > rsi14[1], rsi14 > 70 and rsi14 < rsi14[1])
+float n_stK = ta.stoch(close, high, low, 14)
+float n_stD = ta.sma(n_stK, 3)
+f_set(sBuyA, sSellA, 111, ta.crossover(n_stK, n_stD) and n_stK < 30, ta.crossunder(n_stK, n_stD) and n_stK > 70)
+float n_cci = ta.cci(close, 20)
+f_set(sBuyA, sSellA, 112, ta.crossover(n_cci, 0), ta.crossunder(n_cci, 0))
+float n_mom = ta.mom(close, 10)
+f_set(sBuyA, sSellA, 113, n_mom > 0 and n_mom[1] <= 0, n_mom < 0 and n_mom[1] >= 0)
+float n_roc = ta.roc(close, 10)
+f_set(sBuyA, sSellA, 114, n_roc > 1.0 and n_roc[1] <= 1.0, n_roc < -1.0 and n_roc[1] >= -1.0)
+float n_bbw = bbUpper - bbLower
+bool n_bbwSqz = n_bbw < ta.sma(n_bbw, 20) * 0.7
+f_set(sBuyA, sSellA, 115, n_bbwSqz[1] and close > bbUpper[1], n_bbwSqz[1] and close < bbLower[1])
+bool n_atrExp = aAtr > aAtr[1] * 1.3
+f_set(sBuyA, sSellA, 116, n_atrExp and gr0 and bodyPct > 60, n_atrExp and rd0 and bodyPct > 60)
+float n_wpr = ta.wpr(14)
+f_set(sBuyA, sSellA, 117, n_wpr < -80 and n_wpr > n_wpr[1], n_wpr > -20 and n_wpr < n_wpr[1])
+f_set(sBuyA, sSellA, 118, adxZ > 20 and ta.crossover(diPlus, diMinus), adxZ > 20 and ta.crossunder(diPlus, diMinus))
+f_set(sBuyA, sSellA, 119, ta.crossover(aoV, 0), ta.crossunder(aoV, 0))
+
+// S121-S128 : ZNO WCK ST5 VWO MA30 X BFX FRX BIN
+var float n_znRes = na
+var float n_znSup = na
+if barstate.isconfirmed
+    n_znRes := not na(pv5H) ? pv5H : n_znRes
+    n_znSup := not na(pv5L) ? pv5L : n_znSup
+float n_tolZ = 0.2 * aAtr
+f_set(sBuyA, sSellA, 120, not na(n_znSup) and low <= n_znSup + n_tolZ and close > n_znSup + n_tolZ * 0.5 and gr0, not na(n_znRes) and high >= n_znRes - n_tolZ and close < n_znRes - n_tolZ * 0.5 and rd0)
+f_set(sBuyA, sSellA, 121, lowerW > bodyAbs * 1.5 and lowerW > upperW and close > open, upperW > bodyAbs * 1.5 and upperW > lowerW and close < open)
+f_set(sBuyA, sSellA, 122, nxX5Up and nxK5 < 30 and rsi14 > 30, nxX5Dn and nxK5 > 70 and rsi14 < 70)
+f_set(sBuyA, sSellA, 123, close > vwapV and close > e21 and rsi7 > 50 and gr0, close < vwapV and close < e21 and rsi7 < 50 and rd0)
+float n_ma30 = ta.sma(close, 30)
+f_set(sBuyA, sSellA, 124, ta.crossover(close, n_ma30) and gr0, ta.crossunder(close, n_ma30) and rd0)
+f_set(sBuyA, sSellA, 125, close > n_hi20[1] and gr0, close < n_lo20[1] and rd0)
+float n_ema20F = ta.ema(close, 20)
+float n_ema50F = ta.ema(close, 50)
+f_set(sBuyA, sSellA, 126, n_ema20F > n_ema50F and rsi14 > 50 and histLine > 0, n_ema20F < n_ema50F and rsi14 < 50 and histLine < 0)
+int n_binBull = (e9 > e21 ? 1 : 0) + (rsi14 > 50 ? 1 : 0) + (gr0 and bodyPct > 40 ? 1 : 0)
+int n_binBear = (e9 < e21 ? 1 : 0) + (rsi14 < 50 ? 1 : 0) + (rd0 and bodyPct > 40 ? 1 : 0)
+f_set(sBuyA, sSellA, 127, n_binBull >= 2 and n_binBear == 0, n_binBear >= 2 and n_binBull == 0)
+
+// S129-S131 : EAGLE ALGO  EGR (stoch reverse) / EGN (SMA5 cross) / EGA (RSI5 cross 50)   [RSI(14) zone filter ON]
+float n_egRsiT = ta.rsi(close, 5)
+float n_egK = ta.stoch(close, high, low, 5)
+float n_egD = ta.sma(n_egK, 3)
+float n_egSma = ta.sma(close, 5)
+bool n_egRsiB = rsi14 > 20 and rsi14 < 70
+bool n_egRsiS = rsi14 < 80 and rsi14 > 30
+f_set(sBuyA, sSellA, 128, ta.crossover(n_egK, n_egD) and n_egK < 20 and n_egRsiB, ta.crossunder(n_egK, n_egD) and n_egK > 80 and n_egRsiS)
+f_set(sBuyA, sSellA, 129, ta.crossover(close, n_egSma) and n_egRsiB, ta.crossunder(close, n_egSma) and n_egRsiS)
+f_set(sBuyA, sSellA, 130, ta.crossover(n_egRsiT, 50), ta.crossunder(n_egRsiT, 50))
+
+
+// ---------- S132-S225 : added from Dynamic X PRO ----------
+string addNames = 'ZONE RETEST,PIVOT ZONE,WICK LEVEL,SMA10 G2,SMA5 G2,STOCH5 G2,STOCH8 G2,VWAP G2,TRIO G2,TL2 TOUCH,TL2 INSIDE,ZONE CROSS,ZONE FLIP,WICK TOUCH,WICK BREAK,RND 3T,ORDER BLOCK,BREAKER,BREAKER RT,BOS,CHOCH,MSS,FVG ZONE,IFVG,TREND PLUS,STOCH8 RSI,TRIO SMA20,RSI DIVERG,MACD ZERO,DMI CROSS,ADX DRIVE,EMA RIBBON,SMA50 X,WMA20 X,VWMA X,TEMA X,DON 55,KC BREAK,BB SQUEEZE,BB REVERT,ATR TREND,NR7,INSIDE EXP,OUTSIDE BAR,3 MOMENTUM,STAR REV,TWEEZER,VOL BREAK,VOL ENGULF,VWAP PULL,VWAP RECLAIM,MFI X,CMF X,OBV SMA,AD LINE,VOL ROC,REL VOL,MFI DIVERG,WPR REV,STOCH RSI,CCI HLC3,ROC 9,TSI,ULT OSC,FISHER,PSAR,ICHI TK,ICHI CLOUD,PIVOT BREAK,PIVOT SWEEP,FRACTAL BRK,ST PULL,EMA PB CONT,ATR STOP,CH RECLAIM,VW MOMENTUM,EMA MICRO,STOCH FAST,CCI REENTRY,BB BASIS,KC MID,DON 10,3BAR BREAK,ATR IMPULSE,VWAP TAP,VOL ZSCORE,OBV EMA,ROC 3,MACD ACCEL,DI EXPAND,HMA FLIP,EMA 5-13,RSI CONT,COMPRESSION'
+
+type Tl
+    float p1
+    int x1
+    float slope
+    bool sup
+    int born
+    bool prevTouch
+
+type Zn
+    float top
+    float bot
+    int born
+    int side
+    int flips
+    int last
+
+type Wl
+    float price
+    int born
+    int side
+    int last
+
+type SZ
+    float top
+    float btm
+    bool up
+    bool flipped
+    int uses
+
+type Pz
+    float top
+    float bot
+    int born
+    int hits
+    int flips
+
+type Wk
+    float price
+    int born
+    bool isRes
+    int hits
+
+f_cr(array<bool> ba, array<bool> sa, int i, float a, float b) =>
+    f_set(ba, sa, i, ta.crossover(a, b), ta.crossunder(a, b))
+
+// S132-S134 : zone retest / pivot zone / wick level
+f_addZones(array<bool> ba, array<bool> sa) =>
+    var array<Pz> rz = array.new<Pz>()
+    var array<bool> rzUp = array.new_bool()
+    var array<Pz> pz = array.new<Pz>()
+    var array<Wk> wk = array.new<Wk>()
+    float zHi = ta.highest(math.max(open, close), 10)
+    float zLo = ta.lowest(math.min(open, close), 10)
+    float zHiW = ta.highest(high, 10)
+    float zLoW = ta.lowest(low, 10)
+    float hi5 = ta.highest(high, 5)
+    float lo5 = ta.lowest(low, 5)
+    bool b3 = false
+    bool s3 = false
+    bool b7 = false
+    bool s7 = false
+    bool b9 = false
+    bool s9 = false
+    if barstate.isconfirmed and not na(aAtr)
+        // zone break + retest
+        if array.size(rz) > 0
+            for j = array.size(rz) - 1 to 0
+                Pz z = array.get(rz, j)
+                bool brk = array.get(rzUp, j)
+                int age = bar_index - z.born
+                bool dead = age > 300
+                if not dead
+                    if not brk
+                        if close > z.top + 0.3 * aAtr and gr0
+                            array.set(rzUp, j, true)
+                            z.born := bar_index
+                        else if close < z.bot - 0.3 * aAtr and rd0
+                            z.born := bar_index
+                    else if age >= 1 and age <= 3
+                        if low <= z.top + 0.1 * aAtr and close > z.top and gr0
+                            b3 := true
+                        if high >= z.bot - 0.1 * aAtr and close < z.bot and rd0
+                            s3 := true
+                    else if age > 3
+                        dead := true
+                if dead
+                    array.remove(rz, j)
+                    array.remove(rzUp, j)
+        float h = zHi - zLo
+        if zHi > zLo and h >= 0.3 * aAtr and h <= 2.0 * aAtr and zHiW - zLoW <= 5.0 * aAtr
+            array.push(rz, Pz.new(zHi, zLo, bar_index, 0, 0))
+            array.push(rzUp, false)
+            if array.size(rz) > 5
+                array.shift(rz)
+                array.shift(rzUp)
+        // swing pivot zone
+        if not na(pv5H)
+            bool ovl = false
+            if array.size(pz) > 0
+                for i = 0 to array.size(pz) - 1
+                    if math.abs(array.get(pz, i).top - pv5H) <= 0.1 * aAtr
+                        ovl := true
+            if not ovl
+                array.push(pz, Pz.new(pv5H, pv5H - 0.5 * aAtr, bar_index - 5, 0, 0))
+        if not na(pv5L)
+            bool ovl2 = false
+            if array.size(pz) > 0
+                for i = 0 to array.size(pz) - 1
+                    if math.abs(array.get(pz, i).bot - pv5L) <= 0.1 * aAtr
+                        ovl2 := true
+            if not ovl2
+                array.push(pz, Pz.new(pv5L + 0.5 * aAtr, pv5L, bar_index - 5, 0, 0))
+        if array.size(pz) > 0
+            for j = array.size(pz) - 1 to 0
+                Pz z = array.get(pz, j)
+                int age = bar_index - z.born
+                if age > 300 or z.flips >= 2
+                    array.remove(pz, j)
+                else if close > z.top or close < z.bot
+                    z.flips += 1
+                    z.born := bar_index
+                else if age >= 1 and z.hits < 3
+                    if high >= z.bot and (close >= z.bot or rd0) and not s7 and close <= z.top
+                        s7 := true
+                        z.hits += 1
+                    if low <= z.top and (close <= z.top or gr0) and not b7 and close >= z.bot
+                        b7 := true
+                        z.hits += 1
+            while array.size(pz) > 8
+                array.shift(pz)
+        // wick rejection level
+        if rngC > 0 and upperW >= 0.4 * rngC and upperW >= 0.4 * aAtr and high == hi5
+            bool dup = false
+            if array.size(wk) > 0
+                for i = 0 to array.size(wk) - 1
+                    if math.abs(array.get(wk, i).price - high) <= 0.1 * aAtr
+                        dup := true
+            if not dup
+                array.push(wk, Wk.new(high, bar_index, true, 0))
+        if rngC > 0 and lowerW >= 0.4 * rngC and lowerW >= 0.4 * aAtr and low == lo5
+            bool dup2 = false
+            if array.size(wk) > 0
+                for i = 0 to array.size(wk) - 1
+                    if math.abs(array.get(wk, i).price - low) <= 0.1 * aAtr
+                        dup2 := true
+            if not dup2
+                array.push(wk, Wk.new(low, bar_index, false, 0))
+        if array.size(wk) > 0
+            for j = array.size(wk) - 1 to 0
+                Wk w = array.get(wk, j)
+                if bar_index - w.born > 100 or w.hits >= 2
+                    array.remove(wk, j)
+                else if w.isRes
+                    if high >= w.price - 0.1 * aAtr and not s9
+                        s9 := true
+                        w.hits += 1
+                    if close > w.price and rd0
+                        s9 := true
+                else
+                    if low <= w.price + 0.1 * aAtr and not b9
+                        b9 := true
+                        w.hits += 1
+                    if close < w.price and gr0
+                        b9 := true
+            while array.size(wk) > 8
+                array.shift(wk)
+    f_set(ba, sa, 131, b3 and not s3 and n_gcB, s3 and not b3 and n_gcS)
+    f_set(ba, sa, 132, b7 and not s7 and n_g1B, s7 and not b7 and n_g1S)
+    f_set(ba, sa, 133, b9 and not s9 and n_g1B, s9 and not b9 and n_g1S)
+    true
+
+// S135-S140 : G2 filtered set (EMA21 + VWAP + TREND)
+f_addG2(array<bool> ba, array<bool> sa) =>
+    bool fb = n_gcB and n_trDir == 1
+    bool fs = n_gcS and n_trDir == -1
+    float m10 = ta.sma(close, 10)
+    float m5 = ta.sma(close, 5)
+    f_set(ba, sa, 134, close[1] < m10[1] and close > m10 and fb, close[1] > m10[1] and close < m10 and fs)
+    f_set(ba, sa, 135, close[1] < m5[1] and close > m5 and fb, close[1] > m5[1] and close < m5 and fs)
+    float k5 = ta.stoch(close, high, low, 5)
+    float d5 = ta.sma(k5, 3)
+    bool u5 = ta.crossover(k5, d5)
+    bool n5 = ta.crossunder(k5, d5)
+    f_set(ba, sa, 136, u5 and k5 < 20 and rsi14 >= 20 and rsi14 <= 70 and fb, n5 and k5 > 80 and rsi14 >= 30 and rsi14 <= 80 and fs)
+    float k8 = ta.stoch(close, high, low, 8)
+    float d8 = ta.sma(k8, 3)
+    bool u8 = ta.crossover(k8, d8)
+    bool n8 = ta.crossunder(k8, d8)
+    f_set(ba, sa, 137, u8 and k8 < 20 and rsi14 >= 20 and rsi14 <= 70 and fb, n8 and k8 > 80 and rsi14 >= 30 and rsi14 <= 80 and fs)
+    // S157 : STOCH8 RSI (no G2)
+    f_set(ba, sa, 156, u8 and k8 < 35 and rsi14 > 25, n8 and k8 > 65 and rsi14 < 75)
+    var int lastB = -9999
+    var int lastS = -9999
+    bool vb = bar_index - lastB >= 5 and close > vwapV and rsi7 > 50 and close > e21
+    bool vs = bar_index - lastS >= 5 and close < vwapV and rsi7 < 50 and close < e21
+    if barstate.isconfirmed
+        if vb
+            lastB := bar_index
+        if vs
+            lastS := bar_index
+    f_set(ba, sa, 138, vb and fb, vs and fs)
+    bool tb = (rd1 and rd2 and rd3 and gr0) or (gr1 and gr2 and rd0 and bodyAbs > bodyAbs[1])
+    bool ts = (gr1 and gr2 and gr3 and rd0) or (rd1 and rd2 and gr0 and bodyAbs > bodyAbs[1])
+    f_set(ba, sa, 139, tb and not ts and fb, ts and not tb and fs)
+    true
+
+// S141-S142 : legacy trendline touch / inside
+f_tryLine(array<Tl> arr, bool sup, int xa, float ya, int xb, float yb, float tol) =>
+    int dx = xb - xa
+    if dx >= 3 and dx <= 100
+        float sl = (yb - ya) / dx
+        bool clean = true
+        for idx = xa + 1 to bar_index
+            int off = bar_index - idx
+            float lv = ya + sl * (idx - xa)
+            float edge = sup ? math.min(open[off], close[off]) : math.max(open[off], close[off])
+            if sup ? edge < lv - tol : edge > lv + tol
+                clean := false
+                break
+        if clean
+            float nowV = ya + sl * (bar_index - xa)
+            bool dup = false
+            int same = 0
+            int oldest = -1
+            if array.size(arr) > 0
+                for j = 0 to array.size(arr) - 1
+                    Tl e = array.get(arr, j)
+                    if e.sup == sup
+                        same += 1
+                        if oldest == -1
+                            oldest := j
+                    if math.abs(e.p1 + e.slope * (bar_index - e.x1) - nowV) <= tol
+                        dup := true
+            if not dup
+                if same >= 5 and oldest >= 0
+                    array.remove(arr, oldest)
+                array.push(arr, Tl.new(ya, xa, sl, sup, bar_index, false))
+    true
+
+f_addTl(array<bool> ba, array<bool> sa) =>
+    var array<Tl> tl = array.new<Tl>()
+    var array<int> lx = array.new_int()
+    var array<float> ly = array.new_float()
+    var array<int> hx = array.new_int()
+    var array<float> hy = array.new_float()
+    bool tB = false
+    bool tS = false
+    bool cB = false
+    bool cS = false
+    if barstate.isconfirmed and not na(aAtr)
+        float tol = 0.15 * aAtr
+        if array.size(tl) > 0
+            for i = array.size(tl) - 1 to 0
+                Tl t = array.get(tl, i)
+                float v = t.p1 + t.slope * (bar_index - t.x1)
+                bool kill = bar_index - t.born > 200 or (t.sup ? close < v - tol : close > v + tol)
+                if kill
+                    array.remove(tl, i)
+                else
+                    bool touch = t.sup ? low <= v + tol and close >= v : high >= v - tol and close <= v
+                    bool inside = t.sup ? close < v : close > v
+                    if not t.prevTouch
+                        if touch and t.sup
+                            tB := true
+                        else if touch
+                            tS := true
+                        else if inside and t.sup
+                            cB := true
+                        else if inside
+                            cS := true
+                    t.prevTouch := touch or inside
+        if not na(n_pL3)
+            if array.size(lx) > 0
+                for k = math.max(0, array.size(lx) - 6) to array.size(lx) - 1
+                    f_tryLine(tl, true, array.get(lx, k), array.get(ly, k), bar_index - 3, n_pL3, tol)
+            array.push(lx, bar_index - 3)
+            array.push(ly, n_pL3)
+            if array.size(lx) > 8
+                array.shift(lx)
+                array.shift(ly)
+        if not na(n_pH3)
+            if array.size(hx) > 0
+                for k = math.max(0, array.size(hx) - 6) to array.size(hx) - 1
+                    f_tryLine(tl, false, array.get(hx, k), array.get(hy, k), bar_index - 3, n_pH3, tol)
+            array.push(hx, bar_index - 3)
+            array.push(hy, n_pH3)
+            if array.size(hx) > 8
+                array.shift(hx)
+                array.shift(hy)
+    f_set(ba, sa, 140, tB, tS)
+    f_set(ba, sa, 141, cB, cS)
+    true
+
+// round number hit within 3 ticks, close on the correct side of the level
+f_roundSide(array<string> toks, bool isBuy) =>
+    bool hit = false
+    bool ok = false
+    int ct = int(math.round(close / syminfo.mintick))
+    if array.size(toks) > 0
+        for i = 0 to array.size(toks) - 1
+            string t = array.get(toks, i)
+            int md = int(math.pow(10, str.length(t)))
+            int r = ((ct - int(str.tonumber(t))) % md + md) % md
+            if math.min(r, md - r) <= 3 and not hit
+                hit := true
+                int diff = r <= md - r ? r : r - md
+                ok := isBuy ? diff >= 0 : diff <= 0
+    ok
+
+// S143-S147 : zone cross / flip, wick touch / break, round 3 tick
+f_addLv(array<bool> ba, array<bool> sa) =>
+    var array<Zn> za = array.new<Zn>()
+    var array<Wl> wa = array.new<Wl>()
+    float zHi = ta.highest(math.max(open, close), 10)
+    float zLo = ta.lowest(math.min(open, close), 10)
+    float zHiW = ta.highest(high, 10)
+    float zLoW = ta.lowest(low, 10)
+    bool zB = false
+    bool zS = false
+    bool fB = false
+    bool fS = false
+    bool wtB = false
+    bool wtS = false
+    bool wbB = false
+    bool wbS = false
+    if barstate.isconfirmed and not na(aAtr)
+        if array.size(za) > 0
+            for j = array.size(za) - 1 to 0
+                Zn z = array.get(za, j)
+                int age = bar_index - z.born
+                float h = z.top - z.bot
+                if age > 300
+                    array.remove(za, j)
+                else if close > z.top
+                    if z.side == -1
+                        z.side := 1
+                        z.flips += 1
+                else if close < z.bot
+                    if z.side == 1
+                        z.side := -1
+                        z.flips += 1
+                else if age >= 1 and h > 0
+                    float depth = z.side == 1 ? (z.top - close) / h : (close - z.bot) / h
+                    if depth >= 0.2 and (na(z.last) or bar_index - z.last > 3)
+                        z.last := bar_index
+                        if z.side == 1 and z.flips == 0
+                            zB := true
+                        else if z.side == 1
+                            fB := true
+                        else if z.flips == 0
+                            zS := true
+                        else
+                            fS := true
+        float hB = zHi - zLo
+        if zHi > zLo and hB >= 0.3 * aAtr and hB <= 2.0 * aAtr and zHiW - zLoW <= 5.0 * aAtr
+            bool ovl = false
+            if array.size(za) > 0
+                for q = 0 to array.size(za) - 1
+                    Zn o = array.get(za, q)
+                    if math.min(o.top, zHi) - math.max(o.bot, zLo) >= 0.5 * math.min(o.top - o.bot, hB)
+                        ovl := true
+            if not ovl
+                float refC = close[10]
+                int sd = refC > zHi ? 1 : refC < zLo ? -1 : refC >= (zHi + zLo) / 2 ? 1 : -1
+                array.push(za, Zn.new(zHi, zLo, bar_index, sd, 0, na))
+                if array.size(za) > 4
+                    array.shift(za)
+        float tol = 0.1 * aAtr
+        if array.size(wa) > 0
+            for j = array.size(wa) - 1 to 0
+                Wl w = array.get(wa, j)
+                bool gap = na(w.last) or bar_index - w.last > 3
+                if bar_index - w.born > 300
+                    array.remove(wa, j)
+                else if w.side == -1
+                    if close > w.price + tol
+                        w.side := 1
+                        w.last := bar_index
+                        if gr0
+                            wbB := true
+                    else if high >= w.price - tol and gap
+                        wtS := true
+                        w.last := bar_index
+                else
+                    if close < w.price - tol
+                        w.side := -1
+                        w.last := bar_index
+                        if rd0
+                            wbS := true
+                    else if low <= w.price + tol and gap
+                        wtB := true
+                        w.last := bar_index
+        float cand = na
+        if not na(n_pH3)
+            if n_pH3 - math.max(open[3], close[3]) >= 0.4 * aAtr
+                cand := n_pH3
+        float cand2 = na
+        if not na(n_pL3)
+            if math.min(open[3], close[3]) - n_pL3 >= 0.4 * aAtr
+                cand2 := n_pL3
+        for c = 0 to 1
+            float px = c == 0 ? cand : cand2
+            if not na(px)
+                bool dup = false
+                if array.size(wa) > 0
+                    for i = 0 to array.size(wa) - 1
+                        if math.abs(array.get(wa, i).price - px) <= 0.3 * aAtr
+                            dup := true
+                if not dup
+                    array.push(wa, Wl.new(px, bar_index, close < px ? -1 : 1, na))
+                    if array.size(wa) > 8
+                        array.shift(wa)
+    f_set(ba, sa, 142, zB, zS)
+    f_set(ba, sa, 143, fB, fS)
+    f_set(ba, sa, 144, wtB, wtS)
+    f_set(ba, sa, 145, wbB, wbS)
+    f_set(ba, sa, 146, f_roundSide(rndBuyTok, true), f_roundSide(rndSellTok, false))
+    true
+
+// S148-S155 : SMC zones and structure
+f_addSmc(array<bool> ba, array<bool> sa) =>
+    var array<SZ> ob = array.new<SZ>()
+    var array<SZ> fv = array.new<SZ>()
+    var float hiP = na
+    var int hiX = na
+    var bool hiC = true
+    var float loP = na
+    var int loX = na
+    var bool loC = true
+    var int trd = 0
+    array<bool> q = array.new_bool(16, false)
+    if barstate.isconfirmed and not na(aAtr)
+        if not na(pv5H)
+            hiP := pv5H
+            hiX := bar_index - 5
+            hiC := false
+        if not na(pv5L)
+            loP := pv5L
+            loX := bar_index - 5
+            loC := false
+        // order block / breaker (q: even = buy, odd = sell)
+        if array.size(ob) > 0
+            for i = array.size(ob) - 1 to 0
+                SZ z = array.get(ob, i)
+                bool inZ = close <= z.top and close >= z.btm
+                bool broke = z.up ? close < z.btm : close > z.top
+                bool dead = false
+                if not z.flipped
+                    if broke
+                        z.flipped := true
+                        z.up := not z.up
+                        z.uses := 0
+                        array.set(q, z.up ? 2 : 3, true)
+                    else if inZ and z.uses < 1
+                        z.uses += 1
+                        array.set(q, z.up ? 0 : 1, true)
+                else
+                    dead := broke
+                if not dead and inZ and z.uses < 1
+                    z.uses += 1
+                    array.set(q, z.up ? 4 : 5, true)
+                if dead
+                    array.remove(ob, i)
+        bool bu = not na(hiP) and not hiC and na(pv5H) and close > hiP
+        bool bd = not na(loP) and not loC and na(pv5L) and close < loP
+        if bu
+            hiC := true
+            int span = bar_index - hiX
+            if span > 1
+                float mn = 1e10
+                float tp = na
+                for a = 1 to math.min(span - 1, 400)
+                    float v = math.min(open[a], close[a])
+                    if v <= mn
+                        mn := v
+                        tp := math.max(open[a], close[a])
+                if not na(tp)
+                    array.push(ob, SZ.new(tp, mn, true, false, 0))
+            if trd == -1
+                array.set(q, close > open and bodyAbs > aAtr * 1.5 ? 10 : 8, true)
+            else
+                array.set(q, 6, true)
+            trd := 1
+        if bd
+            loC := true
+            int span2 = bar_index - loX
+            if span2 > 1
+                float mx = -1e10
+                float bt = na
+                for a = 1 to math.min(span2 - 1, 400)
+                    float v = math.max(open[a], close[a])
+                    if v >= mx
+                        mx := v
+                        bt := math.min(open[a], close[a])
+                if not na(bt)
+                    array.push(ob, SZ.new(mx, bt, false, false, 0))
+            if trd == 1
+                array.set(q, close < open and bodyAbs > aAtr * 1.5 ? 11 : 9, true)
+            else
+                array.set(q, 7, true)
+            trd := -1
+        while array.size(ob) > 6
+            array.shift(ob)
+        // FVG / inverse FVG
+        if array.size(fv) > 0
+            for i = array.size(fv) - 1 to 0
+                SZ z = array.get(fv, i)
+                bool inZ = close <= z.top and close >= z.btm
+                bool broke = z.up ? close < z.btm : close > z.top
+                bool dead = false
+                if not z.flipped
+                    if broke
+                        z.flipped := true
+                        z.up := not z.up
+                        z.uses := 0
+                    else if inZ and z.uses < 1
+                        z.uses += 1
+                        array.set(q, z.up ? 12 : 13, true)
+                else
+                    dead := broke
+                if not dead and inZ and z.uses < 1
+                    z.uses += 1
+                    array.set(q, z.up ? 14 : 15, true)
+                if dead
+                    array.remove(fv, i)
+        if low > high[2]
+            array.push(fv, SZ.new(low, high[2], true, false, 0))
+        else if high < low[2]
+            array.push(fv, SZ.new(low[2], high, false, false, 0))
+        while array.size(fv) > 10
+            array.shift(fv)
+    for k = 0 to 7
+        f_set(ba, sa, 147 + k, array.get(q, 2 * k), array.get(q, 2 * k + 1))
+    true
+
+// S156, S158-S186
+f_addA(array<bool> ba, array<bool> sa) =>
+    float e20 = ta.ema(close, 20)
+    float e50 = ta.ema(close, 50)
+    f_set(ba, sa, 155, e20 > e50 and close > e20 and rsi14 > 50 and histLine > 0, e20 < e50 and close < e20 and rsi14 < 50 and histLine < 0)
+    float m20 = ta.sma(close, 20)
+    bool tu = ta.crossover(close, m20)
+    bool td = ta.crossunder(close, m20)
+    f_set(ba, sa, 157, gr0 and gr1 and gr2 and tu, rd0 and rd1 and rd2 and td)
+    f_set(ba, sa, 158, close < close[5] and rsi14 > rsi14[5] and rsi14 < 55, close > close[5] and rsi14 < rsi14[5] and rsi14 > 45)
+    f_cr(ba, sa, 159, histLine, 0.0)
+    f_cr(ba, sa, 160, diPlus, diMinus)
+    f_set(ba, sa, 161, adxZ > 20 and diPlus > diMinus and adxZ > adxZ[1], adxZ > 20 and diMinus > diPlus and adxZ > adxZ[1])
+    float r8 = ta.ema(close, 8)
+    float r13 = ta.ema(close, 13)
+    float r34 = ta.ema(close, 34)
+    f_set(ba, sa, 162, r8 > r13 and r13 > e21 and e21 > r34 and close > r8, r8 < r13 and r13 < e21 and e21 < r34 and close < r8)
+    f_cr(ba, sa, 163, close, ta.sma(close, 50))
+    f_cr(ba, sa, 164, close, ta.wma(close, 20))
+    f_cr(ba, sa, 165, close, ta.vwma(close, 20))
+    float t2 = ta.ema(e20, 20)
+    float t3 = ta.ema(t2, 20)
+    f_cr(ba, sa, 166, close, 3 * (e20 - t2) + t3)
+    float h55 = ta.highest(high, 55)[1]
+    float l55 = ta.lowest(low, 55)[1]
+    f_set(ba, sa, 167, close > h55, close < l55)
+    float kr = ta.ema(ta.tr(true), 20)
+    f_set(ba, sa, 168, close > e20 + 2 * kr and close[1] <= e20[1] + 2 * kr[1], close < e20 - 2 * kr and close[1] >= e20[1] - 2 * kr[1])
+    float dev = 2 * ta.stdev(close, 20)
+    float bw = m20 != 0 ? 2 * dev / math.abs(m20) : na
+    float bwLo = ta.lowest(bw, 50)[1]
+    bool sq = bw < bwLo * 1.15
+    f_set(ba, sa, 169, sq[1] and close > m20 + dev, sq[1] and close < m20 - dev)
+    f_set(ba, sa, 170, close < m20 - dev and gr0 and rsi14 < 35, close > m20 + dev and rd0 and rsi14 > 65)
+    float atrM = ta.sma(aAtr, 20)
+    f_set(ba, sa, 171, aAtr > atrM * 1.2 and gr0 and close > close[1], aAtr > atrM * 1.2 and rd0 and close < close[1])
+    float mn7 = ta.lowest(rngC, 7)[1]
+    bool nr = rngC <= mn7
+    f_set(ba, sa, 172, nr[1] and close > high[1], nr[1] and close < low[1])
+    bool ins = high[1] < high[2] and low[1] > low[2]
+    f_set(ba, sa, 173, ins and close > high[1], ins and close < low[1])
+    bool outB = high > high[1] and low < low[1]
+    f_set(ba, sa, 174, outB and gr0 and close > hl2, outB and rd0 and close < hl2)
+    f_set(ba, sa, 175, gr0 and gr1 and gr2 and close > close[1] and close[1] > close[2], rd0 and rd1 and rd2 and close < close[1] and close[1] < close[2])
+    bool small = bodyAbs[1] < bodyAbs[2] * 0.5
+    float mid2 = (open[2] + close[2]) / 2
+    f_set(ba, sa, 176, rd2 and small and gr0 and close > mid2, gr2 and small and rd0 and close < mid2)
+    f_set(ba, sa, 177, math.abs(low - low[1]) <= aAtr * 0.08 and gr0 and rd1, math.abs(high - high[1]) <= aAtr * 0.08 and rd0 and gr1)
+    float va = ta.sma(volume, 20)
+    f_set(ba, sa, 178, close > high[1] and gr0 and volume > va * 1.5, close < low[1] and rd0 and volume > va * 1.5)
+    f_set(ba, sa, 179, gr0 and rd1 and open <= close[1] and close >= open[1] and volume > va, rd0 and gr1 and open >= close[1] and close <= open[1] and volume > va)
+    float e34 = r34
+    f_set(ba, sa, 180, close > e34 and low <= vwapV and close > vwapV, close < e34 and high >= vwapV and close < vwapV)
+    bool vu = ta.crossover(close, vwapV)
+    bool vd = ta.crossunder(close, vwapV)
+    f_set(ba, sa, 181, close > e50 and vu, close < e50 and vd)
+    float mfi = ta.mfi(hlc3, 14)
+    f_cr(ba, sa, 182, mfi, 50.0)
+    float mult = high != low ? (close - low - (high - close)) / (high - low) : 0.0
+    float cmf = math.sum(mult * nz(volume), 20) / math.max(math.sum(nz(volume), 20), 1.0)
+    f_cr(ba, sa, 183, cmf, 0.0)
+    float obv = ta.obv
+    f_cr(ba, sa, 184, obv, ta.sma(obv, 20))
+    float ad = ta.cum(mult * nz(volume))
+    f_cr(ba, sa, 185, ad, ta.sma(ad, 21))
+    float vroc = va[10] > 0 ? (volume / va[10] - 1) * 100 : 0
+    f_set(ba, sa, 186, vroc > 50 and close > high[1], vroc > 50 and close < low[1])
+    f_set(ba, sa, 187, volume > va * 1.8 and close > e20 and gr0, volume > va * 1.8 and close < e20 and rd0)
+    f_set(ba, sa, 188, close < close[5] and mfi > mfi[5], close > close[5] and mfi < mfi[5])
+    true
+
+// S190-S207
+f_addB(array<bool> ba, array<bool> sa) =>
+    float wr = ta.wpr(14)
+    bool wu = ta.crossover(wr, -80)
+    bool wd = ta.crossunder(wr, -20)
+    f_set(ba, sa, 189, wu, wd)
+    float sr = ta.stoch(rsi14, rsi14, rsi14, 14)
+    float srS = ta.sma(sr, 3)
+    bool su = ta.crossover(sr, srS)
+    bool sd = ta.crossunder(sr, srS)
+    f_set(ba, sa, 190, su and sr < 20, sd and sr > 80)
+    f_cr(ba, sa, 191, ta.cci(hlc3, 20), 0.0)
+    f_cr(ba, sa, 192, ta.roc(close, 9), 0.0)
+    float mo = ta.change(close)
+    float tsiN = ta.ema(ta.ema(mo, 25), 13)
+    float tsiD = ta.ema(ta.ema(math.abs(mo), 25), 13)
+    float tsi = 100 * tsiN / math.max(tsiD, syminfo.mintick)
+    f_cr(ba, sa, 193, tsi, ta.ema(tsi, 7))
+    float pc = nz(close[1], close)
+    float bp = close - math.min(low, pc)
+    float trv = math.max(high, pc) - math.min(low, pc)
+    float a7 = math.sum(bp, 7) / math.max(math.sum(trv, 7), syminfo.mintick)
+    float a14 = math.sum(bp, 14) / math.max(math.sum(trv, 14), syminfo.mintick)
+    float a28 = math.sum(bp, 28) / math.max(math.sum(trv, 28), syminfo.mintick)
+    f_cr(ba, sa, 194, 100 * (4 * a7 + 2 * a14 + a28) / 7, 50.0)
+    float lo10 = ta.lowest(hl2, 10)
+    float hi10 = ta.highest(hl2, 10)
+    var float fv = 0.0
+    float raw = 0.66 * ((hl2 - lo10) / math.max(hi10 - lo10, syminfo.mintick) - 0.5) + 0.67 * nz(fv[1])
+    fv := math.max(-0.999, math.min(0.999, raw))
+    f_cr(ba, sa, 195, 0.5 * math.log((1 + fv) / math.max(1 - fv, 0.001)), 0.0)
+    float psar = ta.sar(0.02, 0.02, 0.2)
+    f_set(ba, sa, 196, close > psar and close[1] <= psar[1], close < psar and close[1] >= psar[1])
+    float tk = (ta.highest(high, 9) + ta.lowest(low, 9)) / 2
+    float kj = (ta.highest(high, 26) + ta.lowest(low, 26)) / 2
+    f_cr(ba, sa, 197, tk, kj)
+    float spA = (tk + kj) / 2
+    float spB = (ta.highest(high, 52) + ta.lowest(low, 52)) / 2
+    f_set(ba, sa, 198, close > math.max(spA, spB) and close[1] <= math.max(spA[1], spB[1]), close < math.min(spA, spB) and close[1] >= math.min(spA[1], spB[1]))
+    var float lh = na
+    var float ll = na
+    if not na(n_pH3)
+        lh := n_pH3
+    if not na(n_pL3)
+        ll := n_pL3
+    bool pu = ta.crossover(close, lh)
+    bool pd = ta.crossunder(close, ll)
+    f_set(ba, sa, 199, pu, pd)
+    f_set(ba, sa, 200, low < ll and close > ll, high > lh and close < lh)
+    float h5 = ta.highest(high, 5)[1]
+    float l5 = ta.lowest(low, 5)[1]
+    f_set(ba, sa, 201, close > h5 and close[1] <= h5, close < l5 and close[1] >= l5)
+    [st, sdir] = ta.supertrend(2.0, 14)
+    f_set(ba, sa, 202, sdir == -1 and low <= st and close > st, sdir == 1 and high >= st and close < st)
+    f_set(ba, sa, 203, e9 > e21 and low <= e9 and close > e9 and gr0, e9 < e21 and high >= e9 and close < e9 and rd0)
+    float mid = ta.ema(close, 20)
+    bool au = ta.crossover(close, mid - 2.5 * aAtr)
+    bool ad = ta.crossunder(close, mid + 2.5 * aAtr)
+    f_set(ba, sa, 204, au and close > mid, ad and close < mid)
+    float cm = (ta.highest(high, 20)[1] + ta.lowest(low, 20)[1]) / 2
+    f_set(ba, sa, 205, close > cm and close[1] <= cm[1] and close > mid, close < cm and close[1] >= cm[1] and close < mid)
+    float vw = ta.vwma(close, 20)
+    float vr = ta.roc(vw, 5)
+    f_set(ba, sa, 206, vr > 0 and close > vw and vw > vw[1], vr < 0 and close < vw and vw < vw[1])
+    true
+
+// S208-S225
+f_addC(array<bool> ba, array<bool> sa) =>
+    float a5 = ta.ema(close, 5)
+    float a13 = ta.ema(close, 13)
+    float a34 = ta.ema(close, 34)
+    f_set(ba, sa, 207, low <= a13 and close > a5 and a5 > a13 and a13 > a34, high >= a13 and close < a5 and a5 < a13 and a13 < a34)
+    float k = ta.stoch(close, high, low, 5)
+    float d = ta.sma(k, 3)
+    bool ku = ta.crossover(k, d)
+    bool kd = ta.crossunder(k, d)
+    f_set(ba, sa, 208, ku and k < 65, kd and k > 35)
+    float cci = ta.cci(hlc3, 14)
+    bool cu = ta.crossover(cci, -100)
+    bool cdn = ta.crossunder(cci, 100)
+    f_set(ba, sa, 209, cu, cdn)
+    float m20 = ta.sma(close, 20)
+    f_set(ba, sa, 210, low < m20 and close > m20 and gr0, high > m20 and close < m20 and rd0)
+    f_cr(ba, sa, 211, close, ta.ema(close, 20))
+    float h10 = ta.highest(high, 10)[1]
+    float l10 = ta.lowest(low, 10)[1]
+    bool du = ta.crossover(close, h10)
+    bool dd = ta.crossunder(close, l10)
+    f_set(ba, sa, 212, du, dd)
+    float h3 = ta.highest(high, 3)[1]
+    float l3 = ta.lowest(low, 3)[1]
+    f_set(ba, sa, 213, close > h3 and gr0, close < l3 and rd0)
+    f_set(ba, sa, 214, gr0 and bodyAbs > aAtr * 0.65 and close > high[1], rd0 and bodyAbs > aAtr * 0.65 and close < low[1])
+    f_set(ba, sa, 215, low <= vwapV and close > vwapV and gr0, high >= vwapV and close < vwapV and rd0)
+    float vm = ta.sma(volume, 20)
+    float vsd = ta.stdev(volume, 20)
+    float z = vsd > 0 ? (volume - vm) / vsd : 0.0
+    f_set(ba, sa, 216, z > 1 and gr0 and close > close[1], z > 1 and rd0 and close < close[1])
+    float obv = ta.obv
+    f_cr(ba, sa, 217, obv, ta.ema(obv, 8))
+    f_cr(ba, sa, 218, ta.roc(close, 3), 0.0)
+    [ml, ms, h] = ta.macd(close, 8, 21, 5)
+    f_set(ba, sa, 219, h > h[1] and h[1] <= h[2] and h > 0, h < h[1] and h[1] >= h[2] and h < 0)
+    [pdi, mdi, adx] = ta.dmi(10, 10)
+    bool iu = ta.crossover(pdi, mdi)
+    bool id = ta.crossover(mdi, pdi)
+    f_set(ba, sa, 220, adx > 12 and iu, adx > 12 and id)
+    float hm = ta.hma(close, 9)
+    f_set(ba, sa, 221, hm > hm[1] and hm[1] <= hm[2] and close > hm, hm < hm[1] and hm[1] >= hm[2] and close < hm)
+    f_cr(ba, sa, 222, a5, a13)
+    f_set(ba, sa, 223, close > e21 and rsi14 > 48 and rsi14 > rsi14[1] and rsi14[1] <= rsi14[2], close < e21 and rsi14 < 52 and rsi14 < rsi14[1] and rsi14[1] >= rsi14[2])
+    float rg = ta.highest(high, 5) - ta.lowest(low, 5)
+    float ar = ta.sma(rngC, 20)
+    bool rel = rg[1] < ar[1] * 2.0
+    float u5 = ta.highest(high, 5)[1]
+    float d5 = ta.lowest(low, 5)[1]
+    f_set(ba, sa, 224, rel and close > u5, rel and close < d5)
+    true
+
+f_addZones(sBuyA, sSellA)
+f_addG2(sBuyA, sSellA)
+f_addTl(sBuyA, sSellA)
+f_addLv(sBuyA, sSellA)
+f_addSmc(sBuyA, sSellA)
+f_addA(sBuyA, sSellA)
+f_addB(sBuyA, sSellA)
+f_addC(sBuyA, sSellA)
+
+// ---------- S226-S245 : MRF A-T ----------
+f_addMrf(array<bool> ba, array<bool> sa) =>
+    float atr = ta.atr(14)
+    float rng = high - low
+    float upW = high - math.max(open, close)
+    float loW = math.min(open, close) - low
+    bool g = close > open
+    bool r = close < open
+    float ema9 = ta.ema(close, 9)
+    float m5 = ta.sma(close, 5)
+    float d5 = ta.stdev(close, 5)
+    float m9 = ta.sma(close, 9)
+    float d9 = ta.stdev(close, 9)
+    float m13 = ta.sma(close, 13)
+    float d13 = ta.stdev(close, 13)
+
+    // A, B, C : SNIPER band reversal
+    bool aB = close < m5 - bandDev * d5 and close[1] >= m5[1] - bandDev * d5[1]
+    bool aS = close > m5 + bandDev * d5 and close[1] <= m5[1] + bandDev * d5[1]
+    bool bB = close < m9 - bandDev * d9 and close[1] >= m9[1] - bandDev * d9[1]
+    bool bS = close > m9 + bandDev * d9 and close[1] <= m9[1] + bandDev * d9[1]
+    bool cB = close < m13 - bandDev * d13 and close[1] >= m13[1] - bandDev * d13[1]
+    bool cS = close > m13 + bandDev * d13 and close[1] <= m13[1] + bandDev * d13[1]
+    // D : Tweezer (PPR)
+    bool dB = rng > 0 and rng[1] > 0 and loW >= rng * 0.2 and loW[1] >= rng[1] * 0.2 and math.abs(low - low[1]) <= atr * 0.1
+    bool dS = rng > 0 and rng[1] > 0 and upW >= rng * 0.2 and upW[1] >= rng[1] * 0.2 and math.abs(high - high[1]) <= atr * 0.1
+    // E : Three-run cover (TRC)
+    bool eB = g[3] and r[2] and r[1] and r and close[3] - open[3] >= atr * 0.3 and close <= close[3] - (close[3] - open[3]) * 0.5
+    bool eS = r[3] and g[2] and g[1] and g and open[3] - close[3] >= atr * 0.3 and close >= close[3] + (open[3] - close[3]) * 0.5
+    // F : Colour changing (CCP)
+    bool fB = g[3] and r[2] and g[1] and r
+    bool fS = r[3] and g[2] and r[1] and g
+    // G : EMA touch (EMT)
+    bool gB = open > ema9 and low <= ema9 + atr * 0.2
+    bool gS = open < ema9 and high >= ema9 - atr * 0.2
+    // H, I, J : MHT cycle engines (time based, stays same after reload)
+    int cyc = math.floor(time / (timeframe.in_seconds() * 1000))
+    bool hB = cyc % 3 == 0 and g
+    bool hS = cyc % 3 == 0 and r
+    bool iB = cyc % 5 == 0 and g
+    bool iS = cyc % 5 == 0 and r
+    bool jB = cyc % 7 == 0 and g
+    bool jS = cyc % 7 == 0 and r
+    // K : HMA 13 cross
+    float hma13 = ta.hma(close, 13)
+    bool kB = ta.crossover(close, hma13)
+    bool kS = ta.crossunder(close, hma13)
+    // L : Stochastic reversal 13
+    float st13 = ta.stoch(close, high, low, 13)
+    float st13d = ta.sma(st13, 3)
+    bool stUp = ta.crossover(st13, st13d)
+    bool stDn = ta.crossunder(st13, st13d)
+    bool lB = stUp and st13 < 30
+    bool lS = stDn and st13 > 70
+    // M : RSI 13 cross (45 / 55)
+    float rsi13 = ta.rsi(close, 13)
+    bool mB = ta.crossover(rsi13, 45)
+    bool mS = ta.crossunder(rsi13, 55)
+    // N : BB 20 touch
+    [bbMid, bbUp, bbLo] = ta.bb(close, 20, 2.0)
+    bool oB = low <= bbLo and close > bbLo
+    bool oS = high >= bbUp and close < bbUp
+    // O : AO turn
+    float ao = ta.sma(hl2, 5) - ta.sma(hl2, 34)
+    bool pB = ao > ao[1] and ao[1] < ao[2] and ao[2] < ao[3]
+    bool pS = ao < ao[1] and ao[1] > ao[2] and ao[2] > ao[3]
+    // P : Exhaustion reversal
+    float bodyP = rng > 0 ? math.abs(close - open) / rng * 100.0 : 0.0
+    float exLo = ta.lowest(low, 20)[2]
+    float exHi = ta.highest(high, 20)[2]
+    bool qB = r[2] and r[3] and r[4] and bodyP[1] <= 35.0 and low[1] <= exLo + 0.3 * atr[1] and g and bodyP >= 60.0 and close > high[1]
+    bool qS = g[2] and g[3] and g[4] and bodyP[1] <= 35.0 and high[1] >= exHi - 0.3 * atr[1] and r and bodyP >= 60.0 and close < low[1]
+    // Q : MKR turn (stochastic 14,3,3)
+    float mkK = ta.sma(ta.stoch(close, high, low, 14), 3)
+    float mkD = ta.sma(mkK, 3)
+    bool mkUp = ta.crossover(mkK, mkD)
+    bool mkDn = ta.crossunder(mkK, mkD)
+    bool uB = mkUp and mkK[1] < 38
+    bool uS = mkDn and mkK[1] > 62
+    // R : SR break (8 candles)
+    float locH = ta.highest(high, 8)[1]
+    float locL = ta.lowest(low, 8)[1]
+    bool brUp = ta.crossover(close, locH)
+    bool brDn = ta.crossunder(close, locL)
+    bool vB = brUp and g
+    bool vS = brDn and r
+    // S : Volume spike
+    float volAvg = ta.sma(volume, 20)
+    bool spike = volume >= 1.5 * volume[1] and volume >= volAvg and bodyP >= 40.0
+    bool wB = spike and g
+    bool wS = spike and r
+    // T : MARUF BAND
+    float e21 = ta.ema(close, 21)
+    float m4 = ta.sma(close, 4)
+    float d4 = ta.stdev(close, 4)
+    bool zB = e21 > ema9 and close < m4 - 0.4 * d4 and close[1] >= m4[1] - 0.4 * d4[1]
+    bool zS = e21 < ema9 and close > m4 + 0.4 * d4 and close[1] <= m4[1] + 0.4 * d4[1]
+    array.set(ba, 225, aB)
+    array.set(sa, 225, aS)
+    array.set(ba, 226, bB)
+    array.set(sa, 226, bS)
+    array.set(ba, 227, cB)
+    array.set(sa, 227, cS)
+    array.set(ba, 228, dB)
+    array.set(sa, 228, dS)
+    array.set(ba, 229, eB)
+    array.set(sa, 229, eS)
+    array.set(ba, 230, fB)
+    array.set(sa, 230, fS)
+    array.set(ba, 231, gB)
+    array.set(sa, 231, gS)
+    array.set(ba, 232, hB)
+    array.set(sa, 232, hS)
+    array.set(ba, 233, iB)
+    array.set(sa, 233, iS)
+    array.set(ba, 234, jB)
+    array.set(sa, 234, jS)
+    array.set(ba, 235, kB)
+    array.set(sa, 235, kS)
+    array.set(ba, 236, lB)
+    array.set(sa, 236, lS)
+    array.set(ba, 237, mB)
+    array.set(sa, 237, mS)
+    array.set(ba, 238, oB)
+    array.set(sa, 238, oS)
+    array.set(ba, 239, pB)
+    array.set(sa, 239, pS)
+    array.set(ba, 240, qB)
+    array.set(sa, 240, qS)
+    array.set(ba, 241, uB)
+    array.set(sa, 241, uS)
+    array.set(ba, 242, vB)
+    array.set(sa, 242, vS)
+    array.set(ba, 243, wB)
+    array.set(sa, 243, wS)
+    array.set(ba, 244, zB)
+    array.set(sa, 244, zS)
+    true
+
+f_addMrf(sBuyA, sSellA)
+
+// ===== STRATEGY NUMBERS + NAMES =====
+var array<int> dispNo = array.new_int()
+var int manualIdx = -1
+if barstate.isfirst
+    array<string> dnT = str.split('10,5,83,216,124,146,20,112,49,107,84,132,214,9,81,152,170,205,163,18,44,173,6,192,36,53,74,61,102,138,142,8,15,201,16,117,176,181,225,3,189,65,208,174,180,52,55,143,13,178,200,153,45,57,19,121,206,113,147,14,11,59,207,122,165,12,56,184,204,175,68,136,47,110,188,106,100,223,77,133,213,215,38,1,179,155,140,48,114,99,135,128,220,187,221,195,39,101,120,75,217,92,98,196,224,29,130,31,89,209,145,96,182,197,28,40,186,7,79,32,103,123,50,43,85,63,167,149,87,129,162,23,82,210,183,116,58,95,118,154,218,72,71,66,93,211,21,156,54,51,115,104,108,193,64,91,35,90,160,137,134,199,194,157,109,105,42,30,67,172,212,27,2,62,151,159,37,33,161,203,88,17,46,168,185,144,171,24,25,148,80,86,69,169,198,126,141,111,131,222,150,76,97,127,190,60,119,191,94,34,22,4,202,219,158,139,164,125,166,177,41,26,73,78,70', ',')
+    for q = 0 to array.size(dnT) - 1
+        array.push(dispNo, int(str.tonumber(array.get(dnT, q))))
+    for q = 226 to 245
+        array.push(dispNo, q)
+    array<string> tk = str.split(str.replace_all(str.upper(stratSel), " ", ","), ",")
+    if array.size(tk) > 0
+        for i = 0 to array.size(tk) - 1
+            string one = array.get(tk, i)
+            float num = str.tonumber(one)
+            if manualIdx == -1 and not na(num) and num >= 1 and num <= NS and num == math.round(num)
+                manualIdx := array.indexof(dispNo, int(num))
+            if manualIdx == -1 and str.length(one) == 1
+                float at = str.pos("ABCDEFGHIJKLMNOPQRST", one)
+                if not na(at)
+                    manualIdx := 225 + int(at)
+
+var array<string> nmArr = str.split('HMA 5,HMA 8,HMA 13,HMA 21,HMA 34,HMA 55,HMA 89,HMA 144,STO-REV 5,STO-REV 8,STO-REV 13,STO-REV 21,STO-REV 34,STO-REV 55,STO-REV 89,STO-REV 144,RSI-X 5,RSI-X 8,RSI-X 13,RSI-X 21,RSI-X 34,RSI-X 55,RSI-X 89,RSI-X 144,PULSE 3,PULSE 4,PULSE 5,PULSE 6,PULSE 7,PULSE 8,PULSE 9,PULSE 10,PULSE 11,PULSE 12,SMC FULL,STRUCTURE,FVG,STOCH 5,VOLGRP 3,VOLGRP 4,VOLGRP 5,VOLGRP 6,VOLGRP 7,VOLGRP 8,VOLGRP 9,VOLGRP 10,VOLGRP 11,VOLGRP 12,DEMA9 TOUCH,EMA9 TOUCH,ZWC,ZWR,VOL SPIKE,RGR,FLW,RND,PPR,TRC,CCP,EMT,BAND 2,BAND 3,BAND 4,BAND 5,BAND 6,BAND 7,BAND 8,BAND 9,BAND 10,BAND 11,BAND 12,BAND 13,SMA10 X,SMA5 X,VWAP RSI,BB14+EMA,BB9,MARUF BAND,FOREX,CANDLE PAT,BB20 TOUCH,AO TURN,EXHAUST,VORTEX,EAGLE MA,MKR TURN,SR BREAK,EAGLE COMBO,REVERSAL,AUTO CYCLE,TL TOUCH,TL REJECT,COLOR PUSH,EMA PULL,RND REJ,SWING TL,Q30 PAT,BF COMBO,FOREX 8,BINARY 10,SMX,STP,DON,VWP,KLT,ENG,PIN,INS,CLX,OBV,RSI,STO,CCI,MOM,ROC,BBW,ATR,WPR,ADX,AWO,ZNO,WCK,ST5,VWO,MA30 X,BFX,FRX,BIN,EGR,EGN,EGA', ',')
+if barstate.isfirst
+    array.concat(nmArr, str.split(addNames, ","))
+    array.concat(nmArr, str.split("A SNIPER 5,B SNIPER 9,C SNIPER 13,D TWEEZER,E TRC,F CCP,G EMA TOUCH,H MHT 3,I MHT 5,J MHT 7,K HMA13 X,L STO 13,M RSI 13,N BB20,O AO,P EXHAUST,Q MKR,R SR 8,S VOL,T MARUF", ","))
+
+// ===== ENGINE =====
+// Signal from closed candle, entry on NEXT candle. MTG 1 WIN = WIN, DOJI = WIN
+var array<bool> pB = array.new_bool(NS, false)
+var array<bool> pS = array.new_bool(NS, false)
+var array<int> tDir = array.new_int(NS, 0)
+var array<int> tSig = array.new_int(NS, -999)
+var array<int> tCnt = array.new_int(NS, 0)
+var array<int> tPos = array.new_int(NS, 0)
+var array<int> tWin = array.new_int(NS, 0)
+var array<int> hSig = array.new_int(NS * HS, 0)
+var array<int> hDir = array.new_int(NS * HS, 0)
+var array<int> hEnd = array.new_int(NS * HS, 0)
+var array<int> hWin = array.new_int(NS * HS, 0)
+var array<float> hHi = array.new_float(NS * HS, na)
+var array<float> hLo = array.new_float(NS * HS, na)
+
+float emaT = ta.ema(close, emaLen)
+bool emaOkUp = close[1] > emaT[1]
+bool emaOkDn = close[1] < emaT[1]
+bool pure = emaRule == "Only EMA"
+bool rv = mode == "Reverse"
+float hi2 = math.max(high, high[1])
+float lo2 = math.min(low, low[1])
+
+for i = 0 to NS - 1
+    int dr = array.get(tDir, i)
+    int sb = array.get(tSig, i)
+    if dr != 0
+        if barstate.isconfirmed and bar_index > sb
+            bool good = close == open or (dr == 1 ? close > open : close < open)
+            bool step = not good and bar_index == sb + 1 and useMtg
+            if not step
+                int v = good ? 1 : 0
+                int ps = array.get(tPos, i)
+                int at = i * HS + ps
+                int ct = array.get(tCnt, i)
+                int ww = array.get(tWin, i)
+                if ct >= win_len
+                    ww -= array.get(hWin, at)
+                else
+                    array.set(tCnt, i, ct + 1)
+                array.set(tWin, i, ww + v)
+                array.set(tPos, i, (ps + 1) % win_len)
+                array.set(hSig, at, sb)
+                array.set(hDir, at, dr)
+                array.set(hEnd, at, bar_index)
+                array.set(hWin, at, v)
+                array.set(hHi, at, bar_index - sb == 2 ? hi2 : high)
+                array.set(hLo, at, bar_index - sb == 2 ? lo2 : low)
+                array.set(tDir, i, 0)
+    else
+        bool b = false
+        bool s = false
+        if runMode
+            // VORTEX system: raw signal of the candle that just closed
+            if barstate.isconfirmed
+                b := array.get(rv ? sSellA : sBuyA, i)
+                s := array.get(rv ? sBuyA : sSellA, i)
+        else
+            bool rawB = array.get(rv ? pS : pB, i)
+            bool rawS = array.get(rv ? pB : pS, i)
+            b := emaOkUp and (pure or rawB) and bar_index - sb >= gap
+            s := emaOkDn and (pure or rawS) and bar_index - sb >= gap
+        if b != s
+            array.set(tDir, i, b ? 1 : -1)
+            array.set(tSig, i, bar_index)
+
+// keep this candle's raw signals for the next candle
+for i = 0 to NS - 1
+    array.set(pB, i, array.get(sBuyA, i))
+    array.set(pS, i, array.get(sSellA, i))
+
+// ===== AUTO SELECT (ranking = last 20 signals) =====
+int rankLen = win_len
+int autoMin = math.min(8, win_len)
+
+f_cnt(int i) =>
+    math.min(array.get(tCnt, i), rankLen)
+
+f_wins(int i) =>
+    int n = f_cnt(i)
+    int w = 0
+    if n > 0
+        for k = 1 to n
+            int at = i * HS + (array.get(tPos, i) - k + win_len) % win_len
+            w += array.get(hWin, at)
+    w
+
+f_score(int i) =>
+    int n = f_cnt(i)
+    int w = f_wins(i)
+    n > 0 ? (n >= autoMin ? 1000.0 : 0.0) + w * 100.0 / n + w * 0.001 : -1.0
+
+var int sel = -1
+if not autoMode
+    sel := manualIdx
+else if not lockTop or (sel == -1 and (barstate.islastconfirmedhistory or barstate.isrealtime))
+    int best = -1
+    float bestV = -1.0
+    for i = 0 to NS - 1
+        float sv = f_score(i)
+        if sv > bestV
+            bestV := sv
+            best := i
+    if best >= 0
+        sel := best
+
+int pDir = sel >= 0 ? array.get(tDir, sel) : 0
+int pSig = sel >= 0 ? array.get(tSig, sel) : 0
+int nd = pDir != 0 and pSig == bar_index ? pDir : 0
+
+// ===== CHART =====
+color GRN = color.rgb(16, 201, 129)
+color RED = color.rgb(244, 63, 94)
+// win / loss zone (same as VORTEX ENGINE ULTRA)
+color winZoneCol = color.new(color.rgb(0, 200, 100), 82)
+color lossZoneCol = color.new(color.rgb(255, 40, 40), 80)
+float zRngHi = ta.highest(high, 300)
+float zRngLo = ta.lowest(low, 300)
+
+f_sig(int x, int d) =>
+    label.new(x, na, d == 1 ? "BUY" : "SELL", xloc.bar_index, d == 1 ? yloc.belowbar : yloc.abovebar, d == 1 ? GRN : RED, d == 1 ? label.style_label_up : label.style_label_down, color.white, size.tiny)
+f_ent(int x, int d) =>
+    label.new(x, na, d == 1 ? "▲" : "▼", xloc.bar_index, d == 1 ? yloc.belowbar : yloc.abovebar, color(na), label.style_none, d == 1 ? GRN : RED, 8)
+f_res(int x, int d, bool w, bool mtg) =>
+    label.new(x, na, w ? "✔" : "✖", xloc.bar_index, d == 1 ? yloc.abovebar : yloc.belowbar, color(na), label.style_none, w ? GRN : RED, size.normal)
+f_zone(int x, bool w, float zMid, float zHalf) =>
+    array<chart.point> pts = array.from(chart.point.from_index(x - 1, zMid - zHalf), chart.point.from_index(x, zMid + zHalf), chart.point.from_index(x + 1, zMid + zHalf), chart.point.from_index(x, zMid - zHalf))
+    polyline.new(pts, closed=true, xloc=xloc.bar_index, line_color=color.new(color.white, 100), fill_color=w ? winZoneCol : lossZoneCol)
+
+if barstate.islast
+    for lb in label.all
+        label.delete(lb)
+    for pl in polyline.all
+        polyline.delete(pl)
+    float zMid = (nz(zRngHi, high) + nz(zRngLo, low)) / 2
+    float zHalf = math.min(math.max(nz(zRngHi, high) - nz(zRngLo, low), syminfo.mintick * 100) * 10, zMid * 0.9)
+    if sel >= 0
+        int total = array.get(tCnt, sel)
+        int start = total < win_len ? 0 : array.get(tPos, sel)
+        if total > 0
+            for i = 0 to total - 1
+                int at = sel * HS + (start + i) % win_len
+                int x = array.get(hSig, at)
+                int d = array.get(hDir, at)
+                int e = array.get(hEnd, at)
+                bool w = array.get(hWin, at) == 1
+                f_zone(e, w, zMid, zHalf)
+                f_sig(runMode ? x + 1 : x, d)
+                if not runMode
+                    f_ent(x + 1, d)
+                if e - x == 2
+                    f_ent(x + 2, d)
+                f_res(e, d, w, e - x == 2)
+    if pDir != 0
+        if not runMode
+            f_sig(pSig, pDir)
+        else if bar_index >= pSig + 1
+            f_sig(pSig + 1, pDir)
+        if not runMode and bar_index >= pSig + 1
+            f_ent(pSig + 1, pDir)
+        if bar_index >= pSig + 2
+            f_ent(pSig + 2, pDir)
+
+// ===== DASHBOARD =====
+string dashStyle = input.string("Gold Royal", "Dashboard Style", options=["Gold Royal", "Neon Purple", "Emerald Glass"])
+bool glowOn = input.bool(true, "Dashboard Glow")
+bool st1 = dashStyle == "Gold Royal"
+bool st2 = dashStyle == "Neon Purple"
+bool st3 = dashStyle == "Emerald Glass"
+
+f_pick(a, b, c) => dashStyle == "Gold Royal" ? a : dashStyle == "Neon Purple" ? b : c
+
+color BG = f_pick(color.rgb(8, 12, 26), color.rgb(17, 9, 40), color.rgb(8, 16, 15))
+color HD = f_pick(color.rgb(13, 19, 40), color.rgb(36, 17, 76), color.rgb(12, 28, 24))
+color BOX = f_pick(color.rgb(14, 22, 46), color.rgb(30, 18, 64), color.rgb(17, 30, 28))
+color FRAME = f_pick(color.rgb(230, 180, 60), color.rgb(150, 70, 255), color.rgb(52, 140, 105))
+color GOLD = f_pick(color.rgb(240, 196, 72), color.rgb(150, 225, 255), color.rgb(205, 240, 222))
+color CREAM = f_pick(color.rgb(245, 215, 140), color.rgb(205, 190, 255), color.rgb(215, 228, 222))
+color TITLE = f_pick(color.rgb(245, 205, 95), color.rgb(255, 222, 160), color.rgb(190, 245, 215))
+color SELBG = f_pick(color.rgb(52, 45, 30), color.rgb(62, 36, 120), color.rgb(24, 62, 48))
+color BUYBG = f_pick(color.rgb(14, 120, 60), color.rgb(12, 135, 90), color.rgb(28, 130, 88))
+color SELLBG = f_pick(color.rgb(150, 30, 45), color.rgb(160, 24, 80), color.rgb(140, 42, 52))
+color RANKBG = f_pick(color.rgb(36, 30, 20), color.rgb(58, 30, 128), color.rgb(22, 46, 39))
+color LIME = f_pick(color.rgb(0, 230, 118), color.rgb(45, 255, 165), color.rgb(52, 222, 140))
+color DOWN = f_pick(color.rgb(255, 61, 72), color.rgb(255, 60, 120), color.rgb(245, 90, 95))
+color BARC = f_pick(color.rgb(250, 205, 80), color.rgb(80, 220, 255), color.rgb(70, 230, 150))
+color MUTE = color.rgb(148, 163, 184)
+
+f_pos(string x) => x == "Top Left" ? position.top_left : x == "Top Center" ? position.top_center : x == "Top Right" ? position.top_right : x == "Middle Left" ? position.middle_left : x == "Middle Center" ? position.middle_center : x == "Middle Right" ? position.middle_right : x == "Bottom Left" ? position.bottom_left : x == "Bottom Center" ? position.bottom_center : position.bottom_right
+int tsz = sizeIn == "Tiny" ? 5 : sizeIn == "Small" ? 7 : 9
+int bsz = sizeIn == "Tiny" ? 6 : sizeIn == "Small" ? 8 : 11
+int hsz = sizeIn == "Tiny" ? 8 : sizeIn == "Small" ? 11 : 15
+
+// G = number of glow rings around the dashboard
+int G = 3
+
+f_c(table t, int c, int rw, string s, color tc, color bg, string al, int sz) =>
+    table.cell(t, c + G, rw + G, s, text_color=tc, bgcolor=bg, text_size=sz, text_halign=al, text_formatting=text.format_bold)
+    true
+
+f_m(table t, int c1, int r1, int c2, int r2) =>
+    table.merge_cells(t, c1 + G, r1 + G, c2 + G, r2 + G)
+    true
+
+f_acol(float p) =>
+    p < 0 ? MUTE : p >= 80 ? LIME : p >= 70 ? color.rgb(214, 230, 60) : p >= 60 ? color.rgb(255, 170, 40) : p >= 55 ? color.rgb(255, 125, 45) : DOWN
+
+int nShow = listIn == "Top 10" ? 10 : 20
+int nRows = int(nShow / 2)
+int foot = 7 + nRows
+int tCols = 7 + 2 * G
+int tRows = foot + 1 + 2 * G
+
+var table t = table.new(f_pos(posIn), tCols, tRows, frame_width=0, border_color=color.new(FRAME, 80), border_width=1)
+if barstate.isfirst
+    // glow rings
+    for k = 0 to G - 1
+        table.merge_cells(t, k, k, tCols - 1 - k, k)
+        table.merge_cells(t, k, tRows - 1 - k, tCols - 1 - k, tRows - 1 - k)
+        table.merge_cells(t, k, k + 1, k, tRows - 2 - k)
+        table.merge_cells(t, tCols - 1 - k, k + 1, tCols - 1 - k, tRows - 2 - k)
+    // content
+    f_m(t, 0, 0, 4, 0)
+    f_m(t, 5, 0, 6, 0)
+    f_m(t, 0, 6, 6, 6)
+    f_m(t, 0, foot, 6, foot)
+    f_m(t, 0, 1, 1, 1)
+    f_m(t, 2, 1, 5, 1)
+    // strategy list : wide name cells so no column gets stretched
+    for r = 0 to nRows - 1
+        f_m(t, 0, 7 + r, 2, 7 + r)
+        f_m(t, 4, 7 + r, 5, 7 + r)
+    if st3
+        f_m(t, 0, 2, 1, 2)
+        f_m(t, 3, 2, 6, 2)
+        f_m(t, 0, 3, 1, 3)
+        f_m(t, 2, 3, 5, 3)
+    else
+        for i = 2 to 5
+            f_m(t, 0, i, 2, i)
+            f_m(t, 3, i, 6, i)
+
+if barstate.islast
+    // glow : outer ring faint, inner ring bright
+    for k = 0 to G - 1
+        color gc = not glowOn ? color.new(FRAME, 100) : color.new(FRAME, k == 0 ? 82 : k == 1 ? 58 : 15)
+        table.cell(t, k, k, "", bgcolor=gc, height=0.35, text_size=1)
+        table.cell(t, k, tRows - 1 - k, "", bgcolor=gc, height=0.35, text_size=1)
+        table.cell(t, k, k + 1, "", bgcolor=gc, width=0.25, text_size=1)
+        table.cell(t, tCols - 1 - k, k + 1, "", bgcolor=gc, width=0.25, text_size=1)
+
+    // last-20 score of every strategy (calculated once)
+    array<float> scores = array.new_float(NS, -1.0)
+    for i = 0 to NS - 1
+        array.set(scores, i, f_score(i))
+
+    int tt = sel >= 0 ? array.get(tCnt, sel) : 0
+    int tw = sel >= 0 ? array.get(tWin, sel) : 0
+    string selTxt = sel >= 0 ? (autoMode ? "AUTO " : "MAN ") + "#" + str.tostring(array.get(dispNo, sel)) + " " + array.get(nmArr, sel) : autoMode ? "SCANNING" : "WRONG NUMBER"
+    array<int> top = array.new_int()
+    for p = 0 to nShow - 1
+        int bk = -1
+        float bv = -1.0
+        for i = 0 to NS - 1
+            float sv = array.get(scores, i)
+            if sv > bv and not array.includes(top, i)
+                bv := sv
+                bk := i
+        if bk >= 0
+            array.push(top, bk)
+    float wr = tt > 0 ? tw * 100.0 / tt : 0.0
+    int barLen = 10
+    int fill = int(math.round(wr / 100 * barLen))
+    string accBar = str.repeat(st1 ? "━" : st2 ? "▰" : "█", fill) + str.repeat(st1 ? "─" : st2 ? "▱" : "░", barLen - fill)
+    string accTxt = str.tostring(wr, "0.0") + "%"
+    string rating = tt == 0 ? "NO DATA" : wr >= 80 ? "EXCELLENT" : wr >= 70 ? "GOOD" : wr >= 60 ? "AVERAGE" : "WEAK"
+    string sigTxt = pDir == 1 ? (st3 ? "↑ BUY" : "BUY") : pDir == -1 ? (st3 ? "↓ SELL" : "SELL") : "WAIT"
+    color sigBg = pDir == 1 ? BUYBG : pDir == -1 ? SELLBG : BOX
+    color sigTc = pDir == 0 ? MUTE : color.white
+
+    // Header
+    table.cell(t, G, G, "👑  𝐌𝐑𝐅 𝐔𝐍𝐋𝐈𝐌𝐈𝐓𝐄𝐃", text_color=TITLE, bgcolor=HD, text_size=hsz, text_halign=st3 ? text.align_left : text.align_center, text_formatting=text.format_bold)
+    f_c(t, 5, 0, st2 ? "◉  LIVE" : "●  LIVE", LIME, HD, text.align_center, bsz)
+
+    // Stats
+    if st3
+        f_c(t, 0, 1, "◎ SIGNAL", MUTE, BOX, text.align_left, tsz)
+        f_c(t, 2, 1, selTxt, color.white, BOX, text.align_right, tsz)
+        f_c(t, 6, 1, sigTxt, sigTc, sigBg, text.align_center, tsz)
+        f_c(t, 0, 2, "☰ TOTAL " + str.tostring(tt), color.white, BOX, text.align_center, tsz)
+        f_c(t, 2, 2, "✅ WIN " + str.tostring(tw), LIME, BOX, text.align_center, tsz)
+        f_c(t, 3, 2, "❌ LOSS " + str.tostring(tt - tw), DOWN, BOX, text.align_center, tsz)
+        f_c(t, 0, 3, "📊 ACCURACY", MUTE, BOX, text.align_left, tsz)
+        f_c(t, 2, 3, accBar + "  " + rating, BARC, BOX, text.align_center, tsz)
+        f_c(t, 6, 3, accTxt, color.white, BOX, text.align_center, tsz)
+    else
+        f_c(t, 0, 1, "🎯  SIGNAL", CREAM, BOX, text.align_left, tsz)
+        f_c(t, 2, 1, selTxt, GOLD, BG, text.align_right, tsz)
+        f_c(t, 6, 1, sigTxt, sigTc, sigBg, text.align_center, bsz)
+        f_c(t, 0, 2, "      TOTAL", CREAM, BOX, text.align_left, tsz)
+        f_c(t, 3, 2, str.tostring(tt), color.white, BG, text.align_right, bsz)
+        f_c(t, 0, 3, "🟢  WIN", CREAM, BOX, text.align_left, tsz)
+        f_c(t, 3, 3, str.tostring(tw), LIME, BG, text.align_right, bsz)
+        f_c(t, 0, 4, "🔴  LOSS", CREAM, BOX, text.align_left, tsz)
+        f_c(t, 3, 4, str.tostring(tt - tw), DOWN, BG, text.align_right, bsz)
+        f_c(t, 0, 5, "📊  ACCURACY", CREAM, BOX, text.align_left, tsz)
+        f_c(t, 3, 5, accBar + "  " + accTxt, BARC, BG, text.align_right, bsz)
+
+    // Strategy list (ranked by last 20 signals)
+    f_c(t, 0, 6, "◆ STRATEGY RANK : LAST " + str.tostring(rankLen) + " ◆", GOLD, st3 ? BG : HD, text.align_center, tsz)
+    for k = 0 to nShow - 1
+        int rw = 7 + int(k / 2)
+        int c = k % 2 * 4
+        bool has = k < array.size(top)
+        int idx = has ? array.get(top, k) : -1
+        int n = has ? f_cnt(idx) : 0
+        int w = has ? f_wins(idx) : 0
+        float p = n > 0 ? w * 100.0 / n : -1.0
+        bool isSel = has and idx == sel
+        int sd = has ? array.get(tDir, idx) : 0
+        bool fresh = has and bar_index - array.get(tSig, idx) <= (runMode ? 1 : 0)
+        string mark = sd == 0 ? "" : (sd == 1 ? "  🔔 BUY" : "  🔔 SELL") + (fresh ? "" : " MTG")
+        color bg = sd == 1 ? BUYBG : sd == -1 ? SELLBG : isSel ? SELBG : BOX
+        string nameTxt = str.tostring(k + 1) + ".  " + (has ? "#" + str.tostring(array.get(dispNo, idx)) + " " + array.get(nmArr, idx) + (isSel ? " ★" : "") + mark : "--")
+        f_c(t, c, rw, nameTxt, sd != 0 ? color.white : isSel ? GOLD : st1 ? CREAM : color.white, bg, text.align_left, tsz)
+        f_c(t, k % 2 == 0 ? 3 : 6, rw, n > 0 ? str.tostring(w) + "W " + str.tostring(n - w) + "L" : "--", f_acol(p), bg, text.align_right, tsz)
+
+    // Footer
+    string footTxt = st1 ? "DEVELOPER®- SHEIKH MARUF   ⚡" : st2 ? "DEVELOPER - SHEIKH MARUF   ⚡" : "</>  DEVELOPER | SHEIKH MARUF   ⚡"
+    f_c(t, 0, foot, footTxt, st3 ? CREAM : GOLD, HD, text.align_center, bsz)
+
+alertcondition(nd == 1, "BUY", "MRF UNLIMITED: BUY")
+alertcondition(nd == -1, "SELL", "MRF UNLIMITED: SELL")
